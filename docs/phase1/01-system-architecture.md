@@ -13,12 +13,13 @@ The system is a local-LAN weather gateway built around an STM32F407 master node.
 - LAN8742 Ethernet interface
 - LoRa E22 gateway interface
 - SHT31 onboard measurement
-- STM32F407 RTC backup domain with 32.768 kHz LSE and CR2016 backup battery
+- STM32F407 RTC backup domain with 32.768 kHz LSE and CR1220 backup battery
 - RS-485 wired-sensor interface
 - Isolated external I/O domain via ISO7761DBQR / ISO7762DBQ
 - TPS26400RHFR eFuse for sensor-slave power rail
 - PLC output control block for 4 external outputs
 - W25Q32 external flash
+- Shared SPI2 bus used by the W25Q32 and E22/SX1262 through separate active-low chip selects
 - STWD100 external watchdog
 - PE1 status LED
 - Local debug / configuration / recovery UART
@@ -42,6 +43,7 @@ The system is a local-LAN weather gateway built around an STM32F407 master node.
 - Supervise runtime health and service the external watchdog only while required system functions remain healthy
 - Use the dedicated debug UART for maintenance, recovery, and debug service access
 - Keep RS-485 strictly as a sensor-ingress interface, not a maintenance or debug path
+- Preserve device ownership while serializing the physically shared SPI2 bus through one passive shared-bus module; Storage owns W25Q32 state/workflows and LoRa owns E22/SX1262 state/workflows
 
 ## Excluded from Version 1
 

@@ -49,6 +49,12 @@ Engineering request
 
 The Sensor + RS-485 Task remains a combined task for local onboard SHT31 acquisition and RS-485 wired-sensor bus servicing.
 
+The Master W25Q32 and E22/SX1262 share the physical SPI2 peripheral. A passive Shared SPI2 Bus Module exclusively owns the SPI2 HAL handle, DMA transaction state, bus configuration, and transaction serialization. It is not a FreeRTOS task and does not own W25Q32 storage state, SX1262 radio state, or either subsystem's workflow.
+
+The Storage + OTA Runtime Task remains the exclusive owner of W25Q32 device state and storage/OTA workflows. The LoRa Task remains the exclusive owner of E22/SX1262 device state and radio transport workflows. Each task accesses its device through bounded Shared SPI2 Bus Module transactions using its own chip select.
+
+Shared SPI2 access uses one statically allocated priority-inheritance mutex. A complete SPI/DMA transaction holds the bus until completion and chip-select deassertion. Flash erase/program internal-busy waits and multi-page transfers must release the bus; Storage polls Flash status later through separate bounded transactions so latency-sensitive LoRa work is not blocked by a Flash busy interval.
+
 The later runtime design must ensure that RS-485 bus timing, slave response waits/timeouts, and polling activity do not prevent the required SHT31 acquisition timing or unnecessarily reduce responsiveness of the task.
 
 At the Phase 1 architecture level, the detailed design may later use a staged bus state machine and DMA-assisted I/O where appropriate to help preserve SHT31 timing while servicing RS-485.

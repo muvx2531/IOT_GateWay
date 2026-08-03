@@ -98,7 +98,7 @@ JSON semantics:
 
 ## Timekeeping and Control Interfaces
 
-- The RTC uses the CR2016-backed backup domain and 32.768 kHz LSE for retained timekeeping
+- The RTC uses the CR1220-backed backup domain and 32.768 kHz LSE for retained timekeeping
 - The PE1 LED is a local status indicator and may represent boot, runtime, warning, or fault states
 - PLC outputs are controlled through the isolated external I/O domain and are not part of the weather JSON model
 - Sensor power control via the eFuse is a runtime control responsibility and should be exposed through engineering or maintenance functions only if required

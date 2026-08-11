@@ -32,7 +32,7 @@ Final approval requires schematic/PCB back-annotation, legal alternate-function 
 | Debug | SWD required | `CONFIRMED_DOCUMENT` | Pins and connector require schematic |
 | BOOT0/boot straps | Not available | `UNRESOLVED` | Read schematic pulls, connector/test access, and option-byte expectations |
 | Option bytes | No approved dependency recorded | `UNRESOLVED` | Define only after boot straps, watchdog policy, reset behavior, and read protection policy are reviewed |
-| RTC backup | STM32F407 RTC backup domain, 32.768-kHz crystal on PC14/PC15, CR1220 | `CONFIRMED_SCHEMATIC` | MainMCU schematic and BOM; CubeMX must use Crystal/Ceramic mode, not bypass |
+| RTC backup | STM32F407 RTC backup domain, external 32.768-kHz clock on PC14/OSC32_IN, CR1220 | `CONFIRMED_HARDWARE` | Board implementation uses an external oscillator clock; CubeMX LSE bypass mode is required |
 
 ## 3. Complete pin and net mapping
 
@@ -43,7 +43,7 @@ The following application-relevant pins are mapped from the schematic and checke
 | MCU Pin | GPIO Port/Pin | Schematic Net | Connected Device | Signal Function | Direction | Active Level | Required Startup State | Peripheral/AF | DMA Needed | EXTI Needed | Status | Evidence |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 12/13 | PH0/PH1 | OSC_IN/OSC_OUT | 25-MHz crystal | HSE | Clock | N/A | Crystal/Ceramic mode | RCC | No | No | `CONFIRMED_SCHEMATIC` | MainMCU sheet |
-| 8/9 | PC14/PC15 | OSC32 | 32.768-kHz crystal | LSE | Clock | N/A | Crystal/Ceramic mode | RCC/RTC | No | No | `CONFIRMED_SCHEMATIC` | MainMCU sheet; current CubeMX bypass mode is wrong |
+| 8/9 | PC14/PC15 | OSC32 | External 32.768-kHz clock source | LSE | Clock | N/A | Bypass mode on OSC32_IN | RCC/RTC | No | No | `CONFIRMED_HARDWARE` | User-confirmed board implementation; current CubeMX bypass mode is correct |
 | 72/76 | PA13/PA14 | SWDIO/SWCLK | ST-Link connector | SWD | Mixed | N/A | Serial Wire | SYS | No | No | `CONFIRMED_SCHEMATIC` | MainMCU sheet |
 | 98 | PE1 | LED_Blue | Status LED | LED_Blink | Output | High turns LED on | Low/off | GPIO | No | No | `CONFIRMED_SCHEMATIC` | LED/resistor to ground |
 | 16/24/25/32/33/34/48/51/52 | PC1/PA1/PA2/PA7/PC4/PC5/PB11/PB12/PB13 | RMII signals | LAN8742A | MDC/REF_CLK/MDIO/CRS_DV/RXD0/RXD1/TX_EN/TXD0/TXD1 | Mixed | N/A | ETH AF | ETH RMII | ETH DMA | No PHY IRQ used | `CONFIRMED_SCHEMATIC` | Ethernet/MainMCU sheets |
@@ -59,7 +59,7 @@ The following application-relevant pins are mapped from the schematic and checke
 | 65/78/80 | PC8/PC10/PC12 | Load_fault/PLC_OUT_Fault/eFuseON | ISO7762/TPS26400 | Fault inputs and power enable | Mixed | eFuse enable high | PC12 low/off | GPIO | No | Optional faults | `CONFIRMED_SCHEMATIC` | Fault nets confirmed |
 | 56/60/62 | PD9/PD13/PD15 | On_3v3_ESP/Lora/Per | Power switches | Rail enables | Output | High enables | Low/off | GPIO | No | No | `CONFIRMED_SCHEMATIC` | ESP remains disabled V1 |
 | 58 | PD11 | User_button | User switch | Button input | Input | Low when pressed | Input; external pull-up | GPIO | No | Optional | `CONFIRMED_SCHEMATIC` | MainMCU sheet |
-| 68/69 | PA9/PA10 | U1_TX/U1_RX | ESP32 | USART1 | Mixed | N/A | Disabled Version 1 | Disabled/analog-safe | No | No | `CONFIRMED_SCHEMATIC` | Current CubeMX USART1 must be disabled |
+| 68/69 | PA9/PA10 | U1_TX/U1_RX | ESP32 | USART1 | Mixed | N/A | Prepared but unused by Version 1 application services | USART1 asynchronous, ESP32 rail off | No DMA; IRQ currently enabled | `CONFIRMED_HARDWARE` | Interface remains generated for preparation; no Version 1 ESP32 workflow or task |
 | 69/70 | PA11/PA12 | USB_DM/USB_DP | USB-C hierarchy | USB FS | Mixed | N/A | Disabled Version 1 | Disabled | No | No | `CONFIRMED_SCHEMATIC` | Do not enable USB middleware |
 | 94 | BOOT0 | BOOT0 | 33-kohm pulldown | Boot strap | Input | High selects system memory | Low | SYS | No | No | `CONFIRMED_SCHEMATIC` | MainMCU sheet |
 
@@ -69,22 +69,22 @@ Remaining unused pins shall be reconciled against the native schematic/PCB netli
 
 | Function | MCU Peripheral Instance | Pins | Operating Mode | Driver Owner | DMA/Interrupt Method | Status | Notes |
 |---|---|---|---|---|---|---|---|
-| RTC | RTC | PC14/PC15 | LSE-crystal-backed calendar RTC | Supervisor/time owner | RTC wake/alarm only if later justified | `CONFIRMED_SCHEMATIC` | CubeMX must change LSE bypass to Crystal/Ceramic |
-| SHT31 | I2C1 | PB6/PB7; PD12 reset | Single-shot, 1-second absolute schedule | Sensor + RS-485 | Current RX/TX DMA optional; PD12 must be added | `CONFIRMED_SCHEMATIC` | 400 kHz provisional |
+| RTC | RTC | PC14/PC15 | External-LSE-clock-backed calendar RTC | Supervisor/time owner | RTC wake/alarm only if later justified | `CONFIRMED_HARDWARE` | CubeMX LSE bypass mode is correct |
+| SHT31 | I2C1 | PB6/PB7; PD12 reset | Single-shot, 1-second absolute schedule | Sensor + RS-485 | RX/TX DMA currently selected but optional | `CONFIRMED_SCHEMATIC` | PD12 is generated and initializes high; 400 kHz remains provisional |
 | Shared SPI2 bus | SPI2 | PB10/PC2/PC3 | Mode-0 shared master | Passive Shared SPI2 Bus Module | DMA1 Stream3 RX / Stream4 TX in current report | `CONFIRMED_SCHEMATIC` | One static priority-inheritance mutex; no sixth task |
 | Master W25Q32 | SPI2 + PE3 CS | Shared pins | Bounded page/erase state machine | Storage + OTA Runtime owns device; Shared SPI2 module owns bus | Shared SPI2 DMA | `CONFIRMED_SCHEMATIC` | CS must initialize high; release bus during internal busy |
-| E22/SX1262 | SPI2 + PE5 CS | Shared pins; PE0/PE7/PE9/PE11/PE13 controls | Direct SPI radio plus GPIO/EXTI | LoRa owns device; Shared SPI2 module owns bus | Shared SPI2 DMA; PE0 EXTI mandatory | `CONFIRMED_SCHEMATIC` | PE0 missing in current report |
-| RS-485 | USART2 | PA3/PD5/PB0 | Half-duplex UART plus DE/RE | Sensor + RS-485 | DMA1 Stream5 RX / Stream6 TX | `CONFIRMED_SCHEMATIC` | 115200 8N1 provisional |
-| Local UART | USART6 | PC6/PC7 | Full-duplex debug/config/recovery | Passive UART module; Supervisor logical service owner; bootloader in recovery | TX DMA required; RX DMA/IDLE assisted | `CONFIRMED_SCHEMATIC` | DMA and IRQ missing in current report |
+| E22/SX1262 | SPI2 + PE5 CS | Shared pins; PE0/PE7/PE9/PE11/PE13 controls | Direct SPI radio plus GPIO/EXTI | LoRa owns device; Shared SPI2 module owns bus | Shared SPI2 DMA; PE0 EXTI mandatory | `CONFIRMED_GENERATED` | PE0 EXTI0 and its IRQ handler are generated |
+| RS-485 | USART2 | PA3/PD5/PB0 | Half-duplex UART plus DE/RE | Sensor + RS-485 | DMA1 Stream5 RX / Stream6 TX | `CONFIRMED_SCHEMATIC` | 115200 8E1 confirmed by audit decision |
+| Local UART | USART6 | PC6/PC7 | Full-duplex debug/config/recovery | Passive UART module; Supervisor logical service owner; bootloader in recovery | DMA2 Stream1 circular RX / Stream6 TX plus USART IRQ | `CONFIRMED_GENERATED` | Generated resources match the baseline |
 | Ethernet | ETH MAC | Confirmed RMII pins | RMII with LAN8742 | CycloneTCP/Ethernet middleware; Network application domain | Dedicated ETH DMA; IRQ/polling model pending CycloneTCP | `CONFIRMED_SCHEMATIC` | PHY provides REF_CLK from 25-MHz crystal |
 | RNG | RNG | Internal | Hardware RNG | Security provider/Network | Polling or IRQ per generated integration | `CONFIRMED_DOCUMENT` | Requires 48-MHz domain |
 | GPIO outputs | GPIO | Confirmed in Section 3 | PE1, four isolated outputs, sensor power, CS/reset/control, watchdog | Respective owners | No DMA | `CONFIRMED_SCHEMATIC` | Startup levels defined in Section 8 |
-| GPIO inputs | GPIO | Confirmed in Section 3 | BUSY/DIO/fault/status/button | Respective owners | PE0 EXTI required; other EXTI optional | `CONFIRMED_SCHEMATIC` | PE0 missing in current report |
+| GPIO inputs | GPIO | Confirmed in Section 3 | BUSY/DIO/fault/status/button | Respective owners | PE0 EXTI required; other EXTI optional | `CONFIRMED_GENERATED` | PE0 EXTI0 and its IRQ handler are generated |
 | Protocol timer | Unknown or none | Unknown | RS-485 frame gap only if UART IDLE is insufficient | Sensor + RS-485 | Timer IRQ if selected | `PROVISIONAL` | Choose after baud/driver evaluation |
 | Monotonic schedule | FreeRTOS tick | SysTick or generated timebase | Absolute deadlines | Kernel/application | Kernel interrupt | `CONFIRMED_DOCUMENT` | HAL timebase interaction must be reviewed |
 | CRC | None required by architecture | N/A | Software CRC-16 and CRC-32 | Protocol/storage owners | None | `CONFIRMED_DOCUMENT` | Do not enable STM32 CRC peripheral solely because CRC is used |
-| Internal watchdog | Not required by approved design | N/A | Disabled unless separately approved | Supervisor if added | N/A | `PROVISIONAL` | External STWD100 is authoritative watchdog path |
-| ESP32 | Unknown fitted resources | Unknown | Disabled Version 1 | None | None | `CONFIRMED_DOCUMENT` | Fitted but not enabled if present |
+| Internal watchdog | Not used in Version 1 | N/A | IWDG and WWDG disabled | None | N/A | `CONFIRMED` | External STWD100 is the sole authoritative watchdog path |
+| ESP32 | USART1 prepared on PA9/PA10; PD9 rail control | Fitted interface | No Version 1 application workflow; rail remains off | None in Version 1 | USART1 IRQ generated; no DMA | `CONFIRMED_HARDWARE` | Prepared interface does not authorize an ESP32 task, protocol, or background traffic |
 | USB CDC | USB resources | Unknown | Disabled Version 1 Master | None | None | `CONFIRMED_DOCUMENT` | Do not enable USB middleware |
 
 ## 5. Clock-tree requirements
@@ -92,7 +92,7 @@ Remaining unused pins shall be reconciled against the native schematic/PCB netli
 | Clock Domain | Required Frequency | Source | Consumers | Constraint | Status |
 |---|---:|---|---|---|---|
 | HSE | 25 MHz | Board crystal | PLL/system | Crystal/Ceramic mode | `CONFIRMED_SCHEMATIC` |
-| LSE | 32.768 kHz | Board crystal | RTC backup domain | Confirmed functional frequency; load network requires schematic | `CONFIRMED_DOCUMENT` |
+| LSE | 32.768 kHz | External board oscillator clock | RTC backup domain | CubeMX bypass mode required | `CONFIRMED_HARDWARE` |
 | SYSCLK | 168 MHz | 25-MHz HSE through PLL | CPU/AHB | Current CubeMX tree valid | `CONFIRMED_PCB` |
 | AHB/HCLK | 168 MHz | SYSCLK /1 | CPU, SRAM, DMA, ETH | Current CubeMX tree valid | `CONFIRMED_PCB` |
 | APB1 | 42 MHz | HCLK /4 | I2C1, SPI2, USART2, timers | Current CubeMX tree valid | `CONFIRMED_PCB` |
@@ -233,16 +233,12 @@ The 2,816-byte Network full snapshot is already inside the 13,568-byte Network w
 | 1 | `0x08004000..0x08007FFF` | 16 KiB | Bootloader |
 | 2 | `0x08008000..0x0800BFFF` | 16 KiB | Bootloader |
 | 3 | `0x0800C000..0x0800FFFF` | 16 KiB | Bootloader |
-| 4 | `0x08010000..0x0801FFFF` | 64 KiB | Bootloader |
+| 4 | `0x08010000..0x0801FFFF` | 64 KiB | Application |
 | 5 | `0x08020000..0x0803FFFF` | 128 KiB | Application |
 | 6 | `0x08040000..0x0805FFFF` | 128 KiB | Application |
 | 7 | `0x08060000..0x0807FFFF` | 128 KiB | Application |
-| 8 | `0x08080000..0x0809FFFF` | 128 KiB | Application |
-| 9 | `0x080A0000..0x080BFFFF` | 128 KiB | Application |
-| 10 | `0x080C0000..0x080DFFFF` | 128 KiB | Application |
-| 11 | `0x080E0000..0x080FFFFF` | 128 KiB | Application |
 
-The approved split is exactly sector-aligned and implementable: bootloader sectors 0..4 total 128 KiB; application sectors 5..11 total 896 KiB. Application linker origin and vector table are `0x08020000`; maximum end is `0x080FFFFF`. Startup must relocate VTOR before enabling application interrupts. Shared boot/application format headers define manifest, descriptor, boot request, result, trial, and CRC codecs. Normal mutable configuration is not stored in internal Flash. Compiled bootloader size and linker-map boundary proof remain mandatory.
+The fitted device reports 512 KiB internal Flash. The approved split is exactly sector-aligned and implementable: bootloader sectors 0..3 total 64 KiB; application sectors 4..7 total 448 KiB. Application linker origin and vector table are `0x08010000`; maximum end is `0x0807FFFF`. Startup must relocate VTOR before enabling application interrupts. Shared boot/application format headers define manifest, descriptor, boot request, result, trial, and CRC codecs. Normal mutable configuration is not stored in internal Flash. Compiled bootloader size and linker-map boundary proof remain mandatory.
 
 ## 13. Master W25Q32 hardware and partition baseline
 
@@ -256,7 +252,7 @@ The approved split is exactly sector-aligned and implementable: bootloader secto
 | JEDEC ID | Validate against W25Q32JV at startup before destructive access | `PROVISIONAL` |
 | Voltage | 3.3 V MCU rail | `CONFIRMED_SCHEMATIC` |
 | SPI mode | Mode 0 on shared SPI2 | `CONFIRMED_SCHEMATIC` |
-| Maximum intended SPI clock | Common speed must satisfy both W25Q32 and E22/SX1262; approximately 10.5 MHz recommended provisionally instead of current 21 MHz | `PROVISIONAL` |
+| Maximum intended SPI clock | Common speed must satisfy both W25Q32 and E22/SX1262; generated speed is approximately 10.5 MHz pending hardware validation | `PROVISIONAL` |
 | HOLD/WP wiring | HOLD/RESET and WP tied high to 3.3 V | `CONFIRMED_SCHEMATIC` |
 | CS reset behavior | PE3 with external 10-kohm pull-up; CubeMX output level must initialize high | `CONFIRMED_SCHEMATIC` |
 
@@ -282,13 +278,13 @@ Ethernet descriptors and packet buffers require DMA-visible SRAM and driver-requ
 
 The E22-900M22S/SX1262 direct-SPI interface is confirmed on shared SPI2: PB10 SCK, PC2 MISO, PC3 MOSI, PE5 NSS, PE7 BUSY, PE0 DIO1/EXTI0, PE13 NRST, PE9 RXEN, PE11 TXEN, and PD13 LoRa rail enable. W25Q32 uses the same SPI2 signals with PE3 CS. The passive Shared SPI2 Bus Module owns HAL/DMA serialization; LoRa owns radio state and controls. DIO1 requires bounded EXTI0. Both chip selects initialize high, and only one may be active.
 
-Frequency/channel, bandwidth, spreading factor, coding rate, preamble, TX power, retry timing, regional constraints, and four-node/10-second airtime feasibility remain provisional. They do not block the `.ioc` pin map but are an early integration feasibility gate.
+The audit-approved factory RF profile is 923.2 MHz, bandwidth 125 kHz, SF7, coding rate 4/5, preamble 8, explicit header, payload CRC enabled, normal IQ, private sync word, and 14 dBm conducted TX power. These values are persistently configurable within validated Thailand 920..925-MHz and approved EIRP limits. Final four-node/10-second airtime and hardware range remain measurement gates rather than open architecture choices.
 
 ## 16. RS-485 resource baseline
 
 RS-485 uses USART2 RX PA3, TX PD5, and combined DE/active-low-RE control PB0. The isolated-side transceiver is SN65HVD82DR; ISO7762DBQ carries UART/control/fault signals. PB0 low selects receive/driver-disabled and has an external pulldown. The bus includes 120-ohm termination and protection shown in the schematic. TPS26400RHFR protected power is controlled through PC12 eFuseON with PC8 load-fault feedback; PLC fault uses PC10.
 
-RX/TX-assisted operation is required; DMA is preferred but exact allocation is open. UART IDLE or a hardware timer may delimit frames. Baud, parity, frame gap, response timeout, and sensor profiles remain provisional. The transaction state machine must preserve the 1-second SHT31 deadline while servicing four wired nodes on a fixed 10-second normal cycle and 60-second unavailable-node probes.
+RX/TX-assisted operation is required; DMA is preferred and the reviewed receive path uses UART IDLE. The wire contract is 115200 8E1 with an initial 100-ms response timeout and 60-second unavailable-node probes. Exact DMA/IRQ integration, measured frame-gap margins, transceiver timing, and sensor profiles remain implementation-validation items. The transaction state machine must preserve the 1-second SHT31 deadline while servicing four wired nodes on a fixed 10-second normal cycle.
 
 ## 17. Local Debug / Config / Recovery UART
 
@@ -306,7 +302,7 @@ For the short SHT31 transfers, interrupt-driven or bounded polling is acceptable
 
 The external watchdog is STWD100NYWY3F. PA6 drives WDI (`Clr_wdt`) with a 3.3-kohm pull-up; WDO drives the board RESET net. Supervisor alone controls servicing and withholds it when mandatory task progress is unhealthy. PA6 shall initialize high to avoid an unintended transition during GPIO setup. Exact device timeout behavior shall be confirmed from the fitted suffix/datasheet. Early startup, Configuration Recovery, bootloader recovery, fatal faults, and controlled resets must not accidentally generate a valid service sequence.
 
-Controlled application reset uses the reviewed system-reset mechanism after persistent request/confirmation read-back. Reset-cause capture must include MCU reset flags and any board-visible watchdog/fault information. No STM32 internal watchdog is currently required; enabling IWDG/WWDG would be a new reviewed decision.
+Controlled application reset uses the reviewed system-reset mechanism after persistent request/confirmation read-back. Reset-cause capture must include MCU reset flags and any board-visible watchdog/fault information. Version 1 shall not use STM32 IWDG or WWDG. Enabling either internal watchdog in a later version would require a new reviewed architecture decision.
 
 ## 20. CubeMX configuration checklist
 
@@ -314,15 +310,15 @@ Controlled application reset uses the reviewed system-reset mechanism after pers
 |---:|---|---|
 | 1 | Select STM32F407VGT6, LQFP100 | Confirmed |
 | 2 | Configure RCC and SWD debug | SWD confirmed; pins/boot straps require hardware evidence |
-| 3 | Configure 25-MHz HSE and 32.768-kHz LSE as Crystal/Ceramic Resonators | Confirmed; current LSE bypass setting must be corrected |
+| 3 | Configure 25-MHz HSE crystal and external 32.768-kHz LSE clock | Confirmed; current LSE bypass setting is correct |
 | 4 | Configure 168/168/42/84/48-MHz clock tree | Current CubeMX tree accepted provisionally; PHY supplies RMII REF_CLK |
-| 5 | Assign GPIO and alternate functions from Section 3 | Add missing PE0 EXTI0 and PD12 SHT31 reset; disable V1 ESP32 USART1 |
+| 5 | Assign GPIO and alternate functions from Section 3 | PE0 EXTI0 and PD12 SHT31 reset are generated; USART1 remains prepared but unused by Version 1 services |
 | 6 | Configure RTC from LSE | Confirmed function; backup-domain behavior to verify |
 | 7 | Configure RNG and 48-MHz domain | Confirmed function; clock tree dependent |
 | 8 | Configure SHT31 I2C | Instance/pins/speed require hardware/user evidence |
 | 9 | Configure shared SPI2, W25Q32 PE3 CS, and Shared SPI2 Bus Module contract | Both CS high; common prescaler provisional; DMA1 Stream3/4 selected |
 | 10 | Configure SX1262 PE5 NSS, PE0 DIO1, PE7 BUSY, PE9/11 RF controls, PE13 reset | Add PE0 EXTI0; no separate SPI peripheral |
-| 11 | Configure USART2 RS-485 and PB0 DE/RE | Pins/polarity confirmed; 115200 8N1 provisional |
+| 11 | Configure USART2 RS-485 and PB0 DE/RE | Pins/polarity confirmed; 115200 8E1 confirmed |
 | 12 | Configure USART6 Local UART, RX assist, TX DMA | Pins confirmed; DMA2/IRQ selection still required |
 | 13 | Configure Ethernet RMII/LAN8742 | Pins and PHY-to-MCU REF_CLK confirmed; CycloneTCP polling/IRQ model open |
 | 14 | Configure protocol timer only if UART IDLE is insufficient | Provisional |
@@ -330,8 +326,8 @@ Controlled application reset uses the reviewed system-reset mechanism after pers
 | 16 | Configure NVIC and FreeRTOS-compatible priority grouping | Relative classes defined; numeric values provisional |
 | 17 | Configure FreeRTOS static allocation and exactly five application tasks | Architecture confirmed; generated object sizes/stacks provisional |
 | 18 | Add CycloneTCP only when generated inventory can be audited | Must remain provisional until generation |
-| 19 | Keep ESP32 and Master USB CDC disabled | Confirmed Version 1 scope |
-| 20 | Apply linker sections and application origin outside CubeMX as needed | Origin `0x08020000` confirmed; SRAM placement provisional |
+| 19 | Keep ESP32 application functions and Master USB CDC disabled | USART1 remains prepared; ESP32 rail and all Version 1 ESP32 workflows remain disabled |
+| 20 | Apply linker sections and application origin outside CubeMX as needed | Origin `0x08010000` confirmed; SRAM placement provisional |
 | 21 | Generate code and audit every task, object, IRQ, DMA, buffer, heap, stack, and pin | Mandatory before approval |
 | 22 | Inspect linker map and measure stack/RAM/timing on target | Mandatory before approval |
 
@@ -339,15 +335,15 @@ Controlled application reset uses the reviewed system-reset mechanism after pers
 
 | Issue | Affected Resource | Severity | Blocks `.ioc` Creation? | Blocks Driver Bring-up? | Blocks Integration? | Required Resolution |
 |---|---|---|---|---|---|---|
-| LSE configured as bypass despite fitted crystal | RCC/RTC | Critical | Yes | Yes | Yes | Select LSE Crystal/Ceramic Resonator |
-| PE0 LoRa DIO1 missing | SX1262/EXTI0 | Critical | Yes | Yes | Yes | Configure PE0 GPIO_EXTI0 and NVIC |
-| PD12 SHT31 reset missing | SHT31 recovery | High | Yes | Partly | Yes | Configure PD12 output high at startup |
-| PE3 and PE5 chip selects initialize low | Shared SPI2 devices | Critical | Yes | Yes | Yes | Initialize both active-low CS pins high before GPIO output/SPI enable |
+| LSE source-mode mismatch | RCC/RTC | Critical | Yes | Yes | Yes | Resolved: external 32.768-kHz source requires and uses bypass mode |
+| PE0 LoRa DIO1 missing | SX1262/EXTI0 | Critical | Yes | Yes | Yes | Resolved: PE0 GPIO_EXTI0, NVIC, and handler are generated |
+| PD12 SHT31 reset missing | SHT31 recovery | High | Yes | Partly | Yes | Resolved: PD12 is generated and initializes high |
+| PE3 and PE5 chip selects initialize low | Shared SPI2 devices | Critical | Yes | Yes | Yes | Resolved: both active-low chip selects initialize high |
 | Shared SPI2 ownership absent from earlier architecture | SPI2/W25Q32/SX1262 | Critical | No | Yes | Yes | Resolved by passive Shared SPI2 Bus Module and static priority-inheritance mutex |
-| SPI2 current 21 MHz may exceed common-device limit | Shared SPI2 | High | No | Yes | Yes | Select common verified speed; approximately 10.5 MHz provisional |
-| USART6 DMA/IRQ absent | Local UART | High | No | Yes | Yes | Allocate conflict-free DMA2 RX/TX and enable USART6/DMA IRQs |
-| Internal IWDG enabled contrary to external-watchdog architecture | Reset supervision | High | Yes | Yes | Yes | Disable IWDG unless separately approved |
-| USART1/ESP32 enabled outside Version 1 | Pins/IRQ/power | Medium | Yes | No | Yes | Disable USART1 and keep ESP32 rail off |
+| SPI2 current 21 MHz may exceed common-device limit | Shared SPI2 | High | No | Yes | Yes | Resolved provisionally: generated speed is approximately 10.5 MHz; final hardware validation remains required |
+| USART6 DMA/IRQ absent | Local UART | High | No | Yes | Yes | Resolved: conflict-free DMA2 RX/TX and USART6/DMA IRQs are generated |
+| Internal IWDG enabled contrary to external-watchdog architecture | Reset supervision | High | Yes | Yes | Yes | Resolved: IWDG and WWDG are disabled |
+| USART1/ESP32 scope ambiguity | Pins/IRQ/power | Medium | Yes | No | Yes | Resolved: USART1 is prepared, while the ESP32 rail and all Version 1 ESP32 application functions remain disabled |
 | Ethernet polling/IRQ model not selected for CycloneTCP | Network | Medium | No | No | Yes | Select after generated CycloneTCP driver review |
 | CycloneTCP generated inventory absent | Network RAM/tasks | Medium | No | No for skeleton | Yes | Generate then inventory resources; measure 49,152-byte envelope |
 | SRAM region allocation provisional | DMA/linker | Medium | No | No for CPU-only skeleton | Yes | Generate DMA inventory and linker map; assign sections |
@@ -376,11 +372,11 @@ All other open values—numeric priorities, stack sizes, DMA choices where optio
 
 ## Fitted but not enabled in Version 1
 
-- ESP32 hardware, if fitted: disabled and not allocated to a runtime subsystem.
+- ESP32 application support: disabled and not allocated to a runtime subsystem; USART1 remains generated only as a prepared interface and the ESP32 rail remains off.
 - USB CDC hardware, if fitted: disabled on the Master; no USB middleware, endpoints, buffers, interrupts, or application task.
 - STM32 CRC peripheral: disabled unless a later measured implementation deliberately uses it; current integrity contracts permit software CRC.
-- STM32 internal watchdogs: disabled unless separately reviewed; STWD100 remains the approved watchdog mechanism.
+- STM32 internal watchdogs: IWDG and WWDG are disabled for Version 1; STWD100 is the sole approved watchdog mechanism.
 
 ## Baseline conclusion
 
-The appendix now contains the schematic-confirmed application pin map, shared-SPI2 ownership model, clock topology, storage part, peripheral instances, and safe startup requirements. It is sufficient to correct the first development `.ioc`. Final readiness still requires a regenerated CubeMX report proving the listed LSE, PE0, PD12, chip-select, USART6 DMA/IRQ, IWDG, USART1, and SPI-speed corrections, followed by generated-code and linker-map review.
+The appendix now contains the hardware-confirmed application pin map, external-LSE bypass decision, prepared-but-unused USART1 decision, shared-SPI2 ownership model, clock topology, storage part, peripheral instances, and safe startup requirements. The generated sources confirm PE0 EXTI0, PD12 reset-high startup, deasserted SPI chip selects, USART6 DMA/IRQ, disabled CRC and internal watchdogs, and the provisional 10.5-Mbit/s SPI2 speed. Final readiness still requires the approved FreeRTOS runtime resources, a clean generated-project build, and linker-map review.

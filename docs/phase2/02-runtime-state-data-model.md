@@ -563,7 +563,7 @@ Task health is based on the owning task continuing to process updates, deadlines
 | Full snapshot | One Network-owned bounded workspace, provisional 2,816 bytes | Confirmed direction; exact layout open | `05` response sizing |
 | Scoped snapshots | Fixed caller-owned records | Confirmed | This document |
 | Historical-event storage | Master SHT31 only; eight 64-byte entries provisional | Confirmed provisional | `06` |
-| Monotonic timing | 32-bit wrap-safe tick | Confirmed | `01`; tick frequency open |
+| Monotonic timing | 32-bit wrap-safe tick at 1000 Hz | Confirmed | `01`; audit-approved implementation decision |
 | RTC context | Passive access plus Supervisor-owned visible context | Confirmed ownership; details open | `06` |
 | DMA/GPIO/peripherals | Runtime State uses none directly | Not applicable | Driver owners |
 | Persistent storage | Runtime State is RAM-only; optional registry/config cache is separate | Confirmed | `06` |

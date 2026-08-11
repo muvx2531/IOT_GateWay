@@ -1,5 +1,7 @@
 # LoRa Application Protocol
 
+> Audit-approved Version 1 decisions: use the configurable factory RF profile and physical pairing/factory-reset workflow in `08-approved-implementation-decisions.md`. Version 1 has no cryptographic LoRa security. Older automatic-registration wording in this document describes the packet admission mechanics after pairing and shall not bypass physical pairing or rewrite a configured logical Node ID.
+
 ## Purpose
 
 This document defines the new Version 1 LoRa application protocol shared by the STM32F407 Master Weather Gateway and new slave-node firmware.
@@ -20,7 +22,7 @@ The application protocol is independent of SX1262 register transactions and E22-
 - The gateway and slave protocol are a clean Version 1 design.
 - `NodeN` is factory-configurable through each slave node's local serial configuration interface.
 - `NodeN` is not changed over air in Version 1.
-- Gateway registration is automatic from a structurally valid startup Registration/Capability Report or eligible startup Time Sync Request; Measurement Reports cannot bypass registration/address/time confirmation.
+- After physical pairing admits the immutable hardware UID and assigns logical Node ID 1..4, registration/capability confirmation is automatic from a structurally valid startup Registration/Capability Report or eligible startup Time Sync Request. Measurement Reports cannot bypass pairing, registration/address, or time confirmation.
 - Normal Measurement Report cadence is fixed at exactly 10 seconds and is not configurable.
 - Offline timeout is fixed at 100 seconds.
 - Invalid packets update neither Runtime State nor any node-local configuration result. Master does not log remote measurements.
@@ -775,7 +777,7 @@ LoRa Task health means it continues to process radio events, deadlines, commands
 
 ### Open Decisions
 
-- Radio modulation parameters, channel/frequency, bandwidth, spreading factor, coding rate, preamble, TX power, and regulatory constraints; these are required for exact airtime/deadline calculations.
+- Factory radio parameters are confirmed as 923.2 MHz, BW125, SF7, CR4/5, preamble 8, explicit header, payload CRC, normal IQ, private sync word, and 14 dBm conducted TX power. They remain persistently configurable within validated Thailand band/EIRP limits; measured airtime and deadline margins require hardware verification.
 - Product-specific valid ranges/raw normalization, Rain maximum, and final RK400-13 raw DT translation.
 - Exact slave product-type and hardware-compatibility code registry, coordinated with `07`.
 - Exact SPI/GPIO/EXTI/DMA/NVIC allocation in the future CubeMX Resource Baseline.

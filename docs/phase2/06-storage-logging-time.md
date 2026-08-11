@@ -7,13 +7,14 @@ Define exact Master W25Q32 partitioning, power-loss-safe persistent records, Mas
 ## Confirmed Architecture Inputs
 
 - Master MCU is STM32F407VGT6: 1 MiB internal Flash and 192 KiB SRAM including CCM RAM.
-- Permanent Master bootloader is `0x08000000..0x0801FFFF` (128 KiB).
-- Master application starts at `0x08020000` and may occupy 896 KiB through `0x080FFFFF`.
+- Permanent Master bootloader is `0x08000000..0x0800FFFF` (64 KiB).
+- Master application starts at `0x08010000` and may occupy 448 KiB through `0x0807FFFF` on the fitted 512-KiB device.
 - Master and each STM32L071CB LoRa slave use W25Q32 external Flash.
 - Master W25Q32 preserves two Master firmware slots and two slave-image staging slots.
-- Maximum Master BIN envelope is 896 KiB; maximum Master-side slave BIN staging envelope is 128 KiB per slot.
+- Maximum Master BIN envelope is 448 KiB; maximum Master-side slave BIN staging envelope is 128 KiB per slot.
 - Storage + OTA Runtime exclusively owns normal Master runtime W25Q32 access after bootstrap handover.
 - Master RTC is authoritative UTC.
+- STM32 RTC is the sole Gateway calendar-time source. Version 1 has no NTP/SNTP client; RTC correction is an explicit user action through the local Web UI/HTTP Engineering path.
 - LoRa/wired latest Runtime State preserves synchronized source RTC UTC plus Gateway monotonic reception/acquisition tick, but Master W25Q32 never stores those remote records. Master-local SHT31 history uses Master RTC UTC.
 - Master, LoRa-node, and wired-node local history intervals are independently configurable integer seconds, default/minimum 300 and maximum 86,400.
 - Persistent and whole-image records use CRC-32/ISO-HDLC for accidental-corruption detection.
@@ -59,7 +60,7 @@ Partitions and every erase/program request use compile-time checked offset/lengt
 ### Capacity Arithmetic
 
 - Fixed metadata/configuration/credential reservation: `4 x 0x010000 = 0x040000` = 256 KiB.
-- Each Master slot: 4-KiB manifest reserve + 896-KiB BIN = 900 KiB; 64-KiB alignment produces `0x0F0000` = 960 KiB.
+- Each Master slot retains the existing `0x0F0000` = 960-KiB partition for compatibility, but Version 1 admits only a 4-KiB manifest plus a 448-KiB BIN; the remaining tail stays reserved.
 - Two Master slots: `2 x 0x0F0000 = 0x1E0000` = 1,920 KiB.
 - Each slave staging slot: 4-KiB manifest + 128-KiB envelope = 132 KiB; 64-KiB alignment produces `0x030000` = 192 KiB.
 - Two slave staging slots: `0x060000` = 384 KiB.
@@ -76,7 +77,7 @@ No frozen dual-slot requirement is reduced. The 60-KiB unused tail inside each M
 | `0x000000..0x001FFF` | `0x000000`, `0x001000` | Boot Request A/B | Application through Storage |
 | `0x002000..0x003FFF` | `0x002000`, `0x003000` | Installation Result A/B | Bootloader only |
 | `0x004000..0x005FFF` | `0x004000`, `0x005000` | Installed Application Descriptor A/B | Bootloader only |
-| `0x006000..0x007FFF` | `0x006000`, `0x007000` | Trial Boot / Application Confirmation A/B | Storage writes authorized confirmation; bootloader writes trial-attempt/known-good state |
+| `0x006000..0x007FFF` | `0x006000`, `0x007000` | Legacy trial/application-confirmation allocation; reserved pending boot-contract reconciliation | Version 1 Main Application does not write post-install confirmation; do not reuse until frozen bootloader/Qt contract is reconciled |
 | `0x008000..0x009FFF` | `0x008000`, `0x009000` | OTA Workflow Metadata A/B | Storage |
 | `0x00A000..0x00FFFF` | six sectors | Metadata growth/recovery reserve | No normal writer |
 
@@ -153,7 +154,7 @@ Maximum payload is 4,032 bytes. Valid selection requires known type/version, exa
 | Engineering Credential | Storage -> Network | `020000/021000` | 128 / 192 | `0 algorithm:2, 2 verifier_version:2, 4 salt_len:2, 6 verifier_len:2, 8 work_factor:4, 12 salt:32, 44 verifier:64, 108 reserved:20` |
 | Time/Index Metadata | Storage -> application | `030000/031000` | 128 / 192 | `0 rtc_state:4, 4 latest_utc:8, 12 log_generation:4, 16 oldest_seq:4, 20 newest_seq:4, 24 write_offset:4, 28 discontinuity_summary:32, 60 reserved:68` |
 
-Master and Master-held slave manifests are exactly 4,096 bytes, little-endian: immutable manifest fields occupy `[0,4088)`, manifest CRC is at `4088..4091` over `[0,4088)`, and mutable slot state is at `4092..4095` outside CRC coverage. Required immutable offsets are magic 0, format/header lengths 4/6, target 8, MCU 12, hardware compatibility 16, semantic version 24, bootloader requirement 30, load address 32, image size 36, image CRC 40, build identity 44, flags 60, future signature type/length 64/66, and reserved extension from 68. Reserved bytes must satisfy the format version. Slave staging uses the same manifest codec but target-specific validated values.
+Each Master slot reserves one 4,096-byte erase sector for its manifest, but the private-test Version 1 encoded manifest is exactly 48 bytes at sector offset zero. Bytes `48..4095` remain erased `0xFF`; they are not transferred, CRC-covered, parsed, or programmed. The little-endian codec is: magic `0:4`, format version `4:2` (=1), encoded length `6:2` (=48), semantic version `8:6` as three `uint16`, reserved zero `14:2`, image size `16:4`, image CRC `20:4`, build identity `24:16`, manifest CRC `40:4` over immutable bytes `[0,40)`, and mutable slot state `44:4` outside CRC coverage. Product, MCU, hardware compatibility, load address, required bootloader version, flags, and signature fields are intentionally absent from this private-test format. The Master bootloader is built for one fixed STM32F407 gateway target and always installs to compiled constant `0x08010000`; the state word is written only by the storage owner. A future production or multi-target format requires a new manifest version rather than reinterpreting Version 1.
 
 Compile-time and host-vector tests verify every offset/length, sector fit/non-overlap, little-endian round trip, CRC range, commit exclusion, state transition, generation wrap selection, unknown-version rejection, and reserved-byte rule.
 
@@ -161,7 +162,7 @@ Compile-time and host-vector tests verify every offset/length, sector fit/non-ov
 
 Installed Application Descriptor A/B records are bootloader-owned and contain magic/version, generation, source request generation, semantic version, build identity, target product/MCU/hardware compatibility, load address, exact image size, whole-image CRC-32, source slot, installation state, commit word, record CRC, and reserved extension.
 
-Trial records use stable numeric states: `0=NONE`, `1=INSTALL_IN_PROGRESS`, `2=TRIAL_BOOT_PENDING`, `3=TRIAL_BOOT_CONFIRMED`, `4=TRIAL_BOOT_FAILED`, `5=KNOWN_GOOD`. Maximum trial attempts is confirmed as 2. Supervisor authorizes after all five tasks show fresh progress; Storage writes/read-back verifies confirmation and reports durable success. Only then Supervisor performs automatic controlled reset. Persistence failure causes no promotion reset. Bootloader consumes confirmation, promotes KNOWN_GOOD, and boots normally. Power loss after durable confirmation is safe.
+The former trial/application-confirmation state machine is superseded for Version 1 by `08-approved-implementation-decisions.md`. A verified installation is accepted immediately and Main Application writes no post-install confirmation. The legacy A/B allocation remains reserved until the frozen bootloader/Qt contract is reconciled; application storage must not repurpose or erase it speculatively.
 
 OTA Workflow Metadata persists current-known-good slot/image/descriptor generation, candidate slot/image, trial attempts/state, roles, and locks. At all times after known-good exists, its matching external slot is permanently protected from erase/upload/replacement/invalidation/AUTO reuse/maintenance erase. Candidate uses only the other slot; both lock during trial. Successful promotion transfers protected role to candidate before releasing former known-good. Failed trial reinstalls/protects rollback and invalidates candidate.
 

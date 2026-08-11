@@ -6,9 +6,10 @@ Define the bounded local-LAN CycloneTCP/HTTP service, public current-state API, 
 
 ## Confirmed Architecture Inputs
 
-- Master MCU is STM32F407VGT6 in the 100-pin LQFP package, with 1 MiB internal Flash and 192 KiB SRAM including CCM RAM.
+- Master MCU is the fitted STM32F407 100-pin device with 512 KiB internal Flash and 192 KiB SRAM including CCM RAM. Main Application owns `0x08010000..0x0807FFFF` (448 KiB).
 - CycloneTCP 2.5.2 shall be generated and integrated through STM32CubeMX with FreeRTOS and LAN8742.
 - Trusted local LAN only; no Internet, cloud, MQTT, VPN, relay, or public routing.
+- Gateway is HTTP-server-only for external telemetry access: clients pull current JSON with GET. No MQTT client, MQTT task, broker configuration, QoS, or offline replay path exists.
 - Public current weather is unauthenticated and read-only.
 - At most one authenticated Engineering session exists.
 - Cross-task commands are asynchronous; HTTP never waits for LoRa, RS-485, Flash, OTA, reset, or recovery completion.

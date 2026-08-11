@@ -63,9 +63,10 @@ Exact I2C instance, address-pin configuration, bus speed, pins, DMA use, and tim
 - Fixed node addresses are 1, 2, 3, and 4; address 0 broadcast is not used for time assignment or safety-relevant commands because it has no response.
 - Maximum RTU ADU is 256 bytes.
 - CRC-16/Modbus parameters match document `03`: polynomial `0xA001`, initial `0xFFFF`, reflected input/output, no final XOR, low byte first.
-- UART format is provisionally 8 data bits, even parity, one stop bit; exact baud rate remains open.
+- UART format is confirmed as 115200 baud, 8 data bits, even parity, one stop bit (`115200 8E1`).
 - Frame boundaries follow Modbus RTU silent-interval rules derived from final baud rate.
 - Driver-enable is asserted only for bounded Master transmission and returned to receive state after physical TX completion.
+- RX uses the reviewed DMA/UART-IDLE path. The initial response timeout is 100 ms and unavailable-node recovery probing remains every 60 seconds; measured hardware timing may tighten implementation margins without changing the wire contract.
 
 ## Function-Code Policy
 
@@ -366,7 +367,7 @@ Back-annotate `01` with RS-485 buffers, DMA/notification mapping, nearest-deadli
 
 ## Resource-Feasibility Status
 
-The bounded four-node design uses a provisional 2,048-byte task-owned RAM budget. Final timing and CubeMX feasibility require exact UART baud, hardware pinout, transceiver/eFuse timing, and complete MCU resource inventory.
+The bounded four-node design uses a provisional 2,048-byte task-owned RAM budget. UART is frozen at 115200 8E1; final timing and CubeMX feasibility require hardware validation of pinout, DMA/UART-IDLE framing, transceiver/eFuse timing, and the complete MCU resource inventory.
 
 ## Out of Scope
 

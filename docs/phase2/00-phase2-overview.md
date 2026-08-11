@@ -8,6 +8,8 @@ Phase 2 defines how the approved architecture will operate in sufficient detail 
 
 This document is the control document for Phase 2. It defines the scope, document organization, dependencies, shared design rules, deliverables, and exit criteria. Detailed subsystem decisions belong in the corresponding Phase 2 documents.
 
+The audit-approved implementation decisions in `08-approved-implementation-decisions.md` are the latest frozen decision layer. They supersede older conflicting wording and must be checked before implementing any subsystem.
+
 ## Phase 1 Baseline
 
 The following Phase 1 decisions are inputs to Phase 2 and shall not be changed silently:
@@ -35,6 +37,8 @@ The following Phase 1 decisions are inputs to Phase 2 and shall not be changed s
 - Master W25Q32 stores Master configuration, engineering access data, Master-local SHT31 history, OTA staging, OTA metadata, and required cached data. Each remote node owns its own local W25Q32 history.
 - Timekeeping uses the STM32F407 RTC backup domain with 32.768 kHz LSE and CR1220 backup battery.
 - ESP32, USB CDC, cloud connectivity, MQTT, VPN, port forwarding, and public-internet operation are outside Version 1 scope.
+
+Confirmed audit refinements: Gateway remains an HTTP server and clients pull current JSON; MQTT is absent. Gateway calendar time comes only from STM32 RTC and is set explicitly through the local Web UI; NTP/SNTP is absent. The fitted MCU/application boundary is 512 KiB total internal Flash with Main Application at `0x08010000..0x0807FFFF`. Full values and precedence are recorded in `08-approved-implementation-decisions.md`.
 
 Confirmed Phase 2 refinement: the device-local historical-ownership decision supersedes the generic Phase 1 wording that could be read as sending every accepted remote measurement to the Master logger. Task ownership is unchanged, but only Master SHT31 events enter Master W25Q32; LoRa and wired nodes retain their own history locally. Frozen Phase 1 files remain unchanged and this explicit refinement is the governing detailed-design interpretation.
 
@@ -289,7 +293,7 @@ The future `.ioc` project shall implement the approved resource baseline. It sha
 - Master firmware layout: 128-KiB permanent bootloader and application origin `0x08020000` with 896-KiB maximum region
 - `01-freertos-runtime-design.md`: core design drafted/reviewed; generated CycloneTCP and measured timing/stack back-annotations remain open
 - `02-runtime-state-data-model.md`: drafted and cross-document semantics synchronized; compiled-size verification remains open
-- `03-lora-application-protocol.md`: drafted; RF/timing dependencies remain open
+- `03-lora-application-protocol.md`: drafted; RF profile is audit-confirmed and measured airtime/timing margins remain open
 - `04-rs485-and-local-sensors.md`: drafted; hardware/timing dependencies remain open
 - `05-network-http-security.md`: core Network/API/session/cJSON design complete; Static-default/optional-DHCP policy confirmed and generated CycloneTCP resources remain open
 - `06-storage-logging-time.md`: exact W25Q32 partition and retention design complete; measured Flash timing remains open

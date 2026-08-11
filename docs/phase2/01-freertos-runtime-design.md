@@ -404,7 +404,7 @@ Application-task priorities remain fixed after controlled startup. Runtime prior
 - Application correctness does not depend on equal-priority time slicing.
 - The fixed application-task lifetime and fixed-priority policies remain in force.
 - The runtime uses a 32-bit unsigned monotonic FreeRTOS tick.
-- Exact tick frequency remains open until subsystem timing requirements are consolidated and reviewed system-wide; it shall not be accepted merely as a CubeMX default.
+- The approved FreeRTOS tick frequency is 1000 Hz. Periodic application work uses `vTaskDelayUntil()` or equivalent wrap-safe absolute deadlines; the value is intentional and shall not be inherited accidentally from a CubeMX default.
 - Tickless idle is disabled for Version 1.
 - FreeRTOS software timers are disabled by default.
 - A later owning document may request software timers only for a concrete short, non-blocking trigger that is clearer than an owning-task deadline or event wait.
@@ -897,7 +897,7 @@ Instrumentation shall be bounded and shall not make debug UART availability a co
 | Application tasks | Five application tasks defined in this document | Confirmed | Phase 1 and this document |
 | Kernel contexts | FreeRTOS Idle Task is explicitly accounted; Timer Service Task absent by default | Confirmed | This document |
 | Scheduler mode | Preemptive FreeRTOS scheduling | Confirmed | This document; exact kernel values deferred |
-| Monotonic tick | 32-bit unsigned tick with wrap-safe arithmetic | Confirmed; frequency open | This document; timing inputs from `03`-`06` |
+| Monotonic tick | 32-bit unsigned tick at 1000 Hz with wrap-safe arithmetic | Confirmed | Audit-approved implementation decision |
 | Tickless idle | Disabled for Version 1 | Confirmed | This document |
 | Software timers | Disabled by default; later enablement requires reviewed concrete need | Confirmed policy | This document and requesting owner |
 | Application-task lifetime | Created during controlled startup; fixed until reset; no runtime create/delete/restart | Confirmed | This document |
@@ -1070,7 +1070,7 @@ The implementation shall later verify at least:
 - Version 1 uses preemptive FreeRTOS scheduling.
 - The system has exactly five application-owned task contexts; kernel-owned and middleware-owned contexts are separately accounted.
 - The FreeRTOS Idle Task is kernel-owned, tickless idle is disabled, and software timers are disabled by default.
-- The runtime uses a 32-bit unsigned monotonic tick with wrap-safe elapsed/deadline arithmetic; exact tick frequency remains open.
+- The runtime uses a 32-bit unsigned 1000-Hz monotonic tick with wrap-safe elapsed/deadline arithmetic.
 - The five application tasks are created during controlled startup and have fixed lifetimes until system reset.
 - Normal runtime does not create, delete, restart, or dynamically reprioritize application tasks.
 - Application tasks never return from their entry functions or self-delete.
@@ -1129,7 +1129,7 @@ The implementation shall later verify at least:
 - Exact generated CycloneTCP 2.5.2 tasking/integration model and middleware-owned contexts, owned by `05-network-http-security.md` and requiring back-annotation here.
 - CycloneTCP-owned task/object/buffer inventory remains unavailable until STM32CubeMX generates the pinned package; application-owned Network limits are defined in `05`.
 - Exact task-health deadlines, STWD100 waveform timing, and allowed Storage busy duration after subsystem timing and hardware inputs.
-- Exact periodic schedules, timeouts, execution budgets, and 32-bit tick frequency after timing inputs from `03` through `06`.
+- Exact measured execution budgets and subsystem-specific timeout tuning after implementation; the 32-bit tick frequency is frozen at 1000 Hz.
 - Exact FreeRTOS heap implementation and size after CycloneTCP memory requirements from `05`; application static-allocation policy is already confirmed.
 - Preliminary and final task-stack sizes after call paths and middleware contexts are complete.
 - Any justified hardware-timer requirement from `03`, `04`, or `06`; software timers remain disabled unless a reviewed owner requests them.

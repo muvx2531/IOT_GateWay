@@ -12,7 +12,7 @@ The application protocol is independent of SX1262 register transactions and E22-
 
 ## Confirmed Architecture Inputs
 
-- Master MCU is STM32F407VGT6; slave target MCU is STM32L071CB and its internal implementation belongs to a separate project.
+- Master MCU is factory-fitted STM32F407VET6; slave target MCU is STM32L071CB and its internal implementation belongs to a separate project.
 - Radio module is E22-900M22S using the SX1262 radio architecture.
 - The radio is controlled directly through SPI and is not a transparent UART modem.
 - LoRa Task exclusively owns E22/SX1262 device state, chip-select/control sequencing, radio-driver state, FIFO access, DIO/IRQ processing, BUSY handling, and radio reset/reinitialization. Physical SPI2 HAL/DMA transactions use the passive Shared SPI2 Bus Module shared with W25Q32.
@@ -22,7 +22,7 @@ The application protocol is independent of SX1262 register transactions and E22-
 - The gateway and slave protocol are a clean Version 1 design.
 - `NodeN` is factory-configurable through each slave node's local serial configuration interface.
 - `NodeN` is not changed over air in Version 1.
-- After physical pairing admits the immutable hardware UID and assigns logical Node ID 1..4, registration/capability confirmation is automatic from a structurally valid startup Registration/Capability Report or eligible startup Time Sync Request. Measurement Reports cannot bypass pairing, registration/address, or time confirmation.
+- After physical pairing admits the immutable hardware UID and assigns logical Node ID 1..4, registration/capability confirmation is automatic from a structurally valid startup Registration/Capability Report. Measurement Reports cannot bypass pairing or registration/address confirmation. Nodes send sequence/uptime; Gateway RTC UTC at reception is authoritative.
 - Normal Measurement Report cadence is fixed at exactly 10 seconds and is not configurable.
 - Offline timeout is fixed at 100 seconds.
 - Invalid packets update neither Runtime State nor any node-local configuration result. Master does not log remote measurements.
@@ -257,7 +257,7 @@ Reports with invalid mandatory timestamp, identity, masks, lengths, duplicate fi
 
 ## Registration and Capability
 
-Automatic registration requires a structurally valid startup identity message and no human approval. The preferred first message is Registration/Capability Report. A Time Sync Request may create the same provisional identity entry when registration reporting is being retried or startup recovery requires time exchange first.
+Registration of a previously unknown hardware UID requires the physical USER-button pairing window. The first message is Registration/Capability Report. No Time Sync message may create identity or pairing state.
 
 Registration/Capability Report payload:
 
@@ -272,14 +272,14 @@ Registration/Capability Report payload:
 | 16 | 2 | Firmware patch |
 | 18 | 2 | Reserved, zero |
 
-On the first structurally valid Registration/Capability Report or eligible Time Sync Request from an unknown node:
+On the first structurally valid Registration/Capability Report from an unknown hardware UID during the pairing window:
 
 - gateway validates `NodeN`, boot session, protocol structure, capacity, and identity conflict
 - gateway creates a provisional registry entry and reserves a free runtime short address 1 through 4
 - any represented reporting-period constant is validated as exactly 10 seconds
 - capability from Registration/Capability Report becomes authoritative; Time Sync Request alone leaves capability pending
-- gateway performs Registration Assignment/Confirmation and the four-message time-sync exchange
-- only after registration/address and time are confirmed may a Measurement Report be transmitted/accepted
+- gateway performs Registration Assignment/Confirmation
+- only after pairing and registration/address are confirmed may a Measurement Report be transmitted/accepted; Gateway timestamps it at reception
 - first accepted Measurement Report updates latest current state only
 
 Attempted fifth registration is rejected with capacity diagnostics. Existing four nodes continue normally. Gateway may return a correlated NACK when the received class requests acknowledgment; unacknowledged measurements are silently rejected at transport level but counted diagnostically.
@@ -303,7 +303,7 @@ The slave accepts only an assignment matching its exact `NodeN` and current boot
 
 Gateway marks the address confirmed only after valid confirmation. Before confirmation, permitted registration/time-sync routing continues by `NodeN` with unassigned address where required. Fifth-node admission is rejected without affecting existing nodes.
 
-Time synchronization may begin before or immediately after address confirmation, but normal Measurement Reports require both registration admission and confirmed time.
+Version 1 performs no Sensor-Node calendar-time synchronization. Normal Measurement Reports require pairing and registration/address confirmation and carry source sequence/uptime.
 
 A Measurement Report from an unknown, unregistered, address-unconfirmed, or time-unconfirmed node is rejected and counted. Where protocol-safe, gateway may return a bounded registration-required error; it never uses that Measurement Report to bypass startup.
 
@@ -448,7 +448,9 @@ Default command transport policy:
 
 Configuration Change duplicate handling returns the previously recorded terminal result when transaction identity and request content match; mismatched content with reused transaction ID is rejected.
 
-## Time Synchronization Protocol
+## Superseded Design History: Sensor-Node Time Synchronization
+
+The `0x22..0x25` calendar-time synchronization protocol below is not implemented in Version 1. Sensor Nodes send sample sequence and uptime; Gateway applies its own RTC UTC reception timestamp. These message values remain reserved and shall be rejected as unsupported in Version 1.
 
 Master RTC is the authoritative UTC source. Each LoRa slave maintains one of four conceptual states: unsynchronized, synchronization in progress, confirmed, or fault.
 
@@ -712,10 +714,9 @@ LoRa Task health means it continues to process radio events, deadlines, commands
 - Offline transition occurs at fixed 100 seconds using wrap-safe reception age.
 - Return from offline generates no reporting-period confirmation query.
 - Returning node becomes online immediately and triggers no reporting-period query.
-- Complete `0x22` -> `0x23` -> `0x24` -> `0x25` time-sync flow reaches confirmed state only after terminal success.
-- Returned time outside plus or minus one second is rejected/retried.
-- Boot, 24-hour, RTC-fault, backup-battery-loss, and drift-over-two-second triggers force synchronization.
-- Unsynchronized Measurement Report is rejected and counted.
+- Reserved `0x22..0x25` messages are rejected as unsupported in Version 1 and cannot create pairing/registration state.
+- Gateway reception UTC is attached to accepted reports; node sample sequence/uptime is retained as source metadata.
+- Unpaired or registration-unconfirmed Measurement Report is rejected and counted.
 - Registration assignment remains unconfirmed until matching `0x04` confirmation.
 - New legitimate boot session resets receive window; old-session packets become stale; interleaving sessions raises identity conflict.
 - Confirmed capability cannot be silently changed by Measurement Report.
@@ -764,7 +765,7 @@ LoRa Task health means it continues to process radio events, deadlines, commands
 - OTA chunk payload is 176 bytes and complete packet is 234 bytes using chunk CRC-16/Modbus.
 - Time-sync message values are `0x22` request, `0x23` response, `0x24` confirm, and `0x25` terminal result.
 - Master UTC is authoritative; successful synchronization is within plus or minus one second and drift over two seconds forces resynchronization.
-- Normal Measurement Reports require confirmed synchronization.
+- Normal Measurement Reports require confirmed pairing/registration; node calendar-time synchronization is not required.
 - STM32L071CB slave persistent configuration uses external W25Q32 with power-loss-safe verified writes.
 - Numeric admission, terminal, reason, encoding, field-invalid, OTA, time-sync, protocol-error, and RTC flag values are defined in this document.
 - Storage + OTA Runtime owns OTA workflow; LoRa owns transport only.
@@ -808,7 +809,7 @@ Coordinate `07` with 160-byte OTA chunks, one active transport session, CRC dist
 
 ## Resource-Feasibility Status
 
-The fixed 2,048-byte LoRa protocol/driver allowance plus four-node Runtime State fits the preliminary STM32F407VGT6 budget. Final RAM/timing approval still requires generated CycloneTCP resources, measured task stacks, radio airtime, and final queue timing.
+The fixed 2,048-byte LoRa protocol/driver allowance plus four-node Runtime State fits the preliminary STM32F407VET6 budget. Final RAM/timing approval still requires generated CycloneTCP resources, measured task stacks, radio airtime, and final queue timing.
 
 No LoRa protocol compatibility blocker remains.
 

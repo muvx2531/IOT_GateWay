@@ -6,7 +6,7 @@ Define exact Master W25Q32 partitioning, power-loss-safe persistent records, Mas
 
 ## Confirmed Architecture Inputs
 
-- Master MCU is STM32F407VGT6: 1 MiB internal Flash and 192 KiB SRAM including CCM RAM.
+- The fitted Master MCU is STM32F407 with 512 KiB internal Flash and 192 KiB SRAM including CCM RAM. The legacy project part label is not authority for usable Flash capacity.
 - Permanent Master bootloader is `0x08000000..0x0800FFFF` (64 KiB).
 - Master application starts at `0x08010000` and may occupy 448 KiB through `0x0807FFFF` on the fitted 512-KiB device.
 - Master and each STM32L071CB LoRa slave use W25Q32 external Flash.
@@ -164,7 +164,7 @@ Installed Application Descriptor A/B records are bootloader-owned and contain ma
 
 The former trial/application-confirmation state machine is superseded for Version 1 by `08-approved-implementation-decisions.md`. A verified installation is accepted immediately and Main Application writes no post-install confirmation. The legacy A/B allocation remains reserved until the frozen bootloader/Qt contract is reconciled; application storage must not repurpose or erase it speculatively.
 
-OTA Workflow Metadata persists current-known-good slot/image/descriptor generation, candidate slot/image, trial attempts/state, roles, and locks. At all times after known-good exists, its matching external slot is permanently protected from erase/upload/replacement/invalidation/AUTO reuse/maintenance erase. Candidate uses only the other slot; both lock during trial. Successful promotion transfers protected role to candidate before releasing former known-good. Failed trial reinstalls/protects rollback and invalidates candidate.
+For Version 1, OTA workflow metadata persists upload/install progress, explicit install intent, selected slot, image identity, and terminal installation result. It does not contain application confirmation, trial attempts, health promotion, or automatic rollback state. A previously valid image should be retained in the non-selected slot when practical so the user can reinstall it through serial recovery.
 
 ## Configuration and Credential Recovery
 
@@ -278,7 +278,7 @@ W25Q32 partition arithmetic is exact for the confirmed envelopes. Final measured
 ## Verification and Failure Injection
 
 - Compile-time and host-side tests prove every partition start/end, alignment, non-overlap, and total `0x400000` bound.
-- Maximum 896-KiB Master BIN plus manifest fits both `0x0F0000` slots; one extra byte beyond the envelope is rejected.
+- Maximum 448-KiB Master BIN plus the reserved manifest sector fits both existing `0x0F0000` physical slots; one byte beyond the 448-KiB application envelope is rejected even though the external slot has an unused reserved tail.
 - Maximum 128-KiB slave BIN plus manifest fits both `0x030000` slots; one extra byte is rejected.
 - No operation can address the 64-KiB reserve or another partition accidentally.
 - Power loss at every A/B erase/write/commit step selects old or new valid copy.
@@ -303,7 +303,7 @@ W25Q32 partition arithmetic is exact for the confirmed envelopes. Final measured
 
 ### Confirmed Decisions
 
-- STM32F407VGT6 Master layout inputs and exact W25Q32 partition map.
+- STM32F407VET6 Master layout inputs and exact W25Q32 partition map.
 - Two 960-KiB Master slots, two 192-KiB slave staging slots, 1,472-KiB log, and 64-KiB reserve.
 - A/B commit strategy, 64-byte Master SHT31 record, overwrite-oldest ring, source-time policy, and restricted degraded mode.
 - Master history interval minimum 300 seconds and calculated 81.78-day record-capacity retention before overhead.

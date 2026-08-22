@@ -6,16 +6,16 @@ This document records the implementation decisions approved during the Main Appl
 
 ## Frozen memory and boot boundary
 
-- The fitted MCU is STM32F407 with 512 KiB internal Flash.
+- The factory-fitted MCU is STM32F407VET6 with 512 KiB internal Flash. Main project target metadata shall use `STM32F407VETx`; legacy generated filenames may retain `VGTX` until a controlled CubeMX regeneration.
 - Bootloader owns `0x08000000..0x0800FFFF` (64 KiB, sectors 0..3).
 - Main Application owns `0x08010000..0x0807FFFF` (448 KiB, sectors 4..7).
 - The application vector table is at `0x08010000`; VTOR offset is `0x00010000`.
 - No bootloader erase/program operation may target an address below `0x08010000` for application installation.
 - W25Q32 provides independent Master firmware Slot A and Slot B. Uploading a slot does not select it for installation.
 - Persistent install intent in the slot-manifest contract identifies the user-selected Slot A or Slot B to install. The Qt UI must expose that selection. Intent update requires version/generation and CRC rules that cannot leave both manifests ambiguously selected after power loss. This is a required contract addition and must be reconciled with the frozen bootloader/Qt implementation before either project is changed.
-- A successful verified internal-Flash installation is accepted immediately. Version 1 has no application-side post-install confirmation handshake.
+- A successful verified internal-Flash installation is accepted immediately. Version 1 has no application-side post-install confirmation handshake, trial boot, health promotion, or automatic runtime-health rollback.
 - After interrupted internal-Flash programming, the bootloader may retry from any retained valid selected/eligible slot.
-- If an installed application is unusable, recovery installs the retained previous valid image when available; if no valid previous image exists, serial recovery is the terminal path.
+- If an installed application is unusable, the user enters serial recovery and reinstalls either retained valid slot. There is no automatic runtime-health decision. If no valid retained image exists, serial recovery remains active for a new upload.
 
 ## Main Application runtime
 
@@ -34,7 +34,7 @@ This document records the implementation decisions approved during the Main Appl
 - Firmware enforces the Thailand frequency range and a configured conducted-power ceiling that keeps system EIRP at or below 50 mW for the approved antenna/cable configuration.
 - RF configuration is normally performed once during assembly/commissioning. Gateway sends a new profile to one selected node; the node validates and persists it, acknowledges using the old profile, then applies the new profile immediately. The user subsequently changes the Gateway profile.
 - Gateway and Sensor Nodes provide a physical USER-button factory reset. Factory reset restores the common RF profile and clears pairing/configuration while preserving firmware, hardware UID, and sensor calibration. Exact button pin/polarity must be verified from the schematic and `.ioc` before implementation.
-- Each node has an immutable STM32 hardware UID and a Gateway-assigned logical Node ID 1..4. Pairing is admitted only during the physical pairing/reset workflow.
+- Each node has an immutable STM32 hardware UID and a Gateway-assigned logical Node ID 1..4. An unknown UID is admitted only while the physical USER-button pairing workflow is active. After admission, registration/capability exchange may proceed automatically but may not create another pairing or rewrite the configured logical ID.
 - Version 1 intentionally provides no LoRa encryption, cryptographic authentication, or key provisioning. Network ID, Node ID, sequence, private sync word, and CRC provide routing, duplicate/error diagnostics, and accidental-corruption detection only.
 
 ## Measurement validity
@@ -42,7 +42,7 @@ This document records the implementation decisions approved during the Main Appl
 - Reports continue at the fixed 10-second cadence even when individual sensors fail.
 - Per-field states are `VALID`, `STALE`, `ERROR`, and `NOT_PRESENT`; numeric zero is never used as a missing/error sentinel.
 - Nodes retain last-known-good values. A failed current acquisition may publish the prior value only with `STALE` state.
-- Gateway does not fabricate or correct source measurements. Source sequence/uptime and Gateway reception time remain distinct.
+- Gateway does not fabricate or correct source measurements. Sensor Nodes do not require calendar RTC synchronization in Version 1; they send sample sequence and uptime. Gateway reception UTC from its own RTC is the authoritative record timestamp and remains distinct from source uptime/sequence.
 - Sensor failure does not reset the whole node; bounded retry, consecutive-failure diagnostics, and automatic recovery to `VALID` are required.
 
 ## Time

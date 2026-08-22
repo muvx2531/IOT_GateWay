@@ -150,9 +150,16 @@ error_t stm32f4xxEthInit(NetInterface *interface)
 
    //Perform a software reset
    ETH->DMABMR |= ETH_DMABMR_SR;
-   //Wait for the reset to complete
-   while((ETH->DMABMR & ETH_DMABMR_SR) != 0)
+   //Wait for the reset to complete, but never deadlock the startup task
+   uint32_t resetTimeout = 10000000U;
+   while(((ETH->DMABMR & ETH_DMABMR_SR) != 0) && (resetTimeout > 0U))
    {
+      resetTimeout--;
+   }
+
+   if((ETH->DMABMR & ETH_DMABMR_SR) != 0)
+   {
+      return ERROR_TIMEOUT;
    }
 
    //Adjust MDC clock range depending on HCLK frequency

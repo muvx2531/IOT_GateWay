@@ -111,6 +111,7 @@ void Error_Handler(void);
 #define PLC_OUTPUT_CH0_GPIO_Port GPIOB
 #define LoRa_EXTI_Pin GPIO_PIN_0
 #define LoRa_EXTI_GPIO_Port GPIOE
+#define LoRa_EXTI_EXTI_IRQn EXTI0_IRQn
 #define LED_Blink_Pin GPIO_PIN_1
 #define LED_Blink_GPIO_Port GPIOE
 

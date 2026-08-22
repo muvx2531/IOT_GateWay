@@ -22,9 +22,9 @@ Final approval requires schematic/PCB back-annotation, legal alternate-function 
 
 | Item | Baseline | Status | Evidence / action |
 |---|---|---|---|
-| MCU | STM32F407VGT6 | `CONFIRMED_DOCUMENT` | Phase 2 documents `00`, `01`, `05`, `06`, `07` |
+| MCU | STM32F407VET6 | `CONFIRMED_HARDWARE` | Factory-fitted device; project metadata uses STM32F407VETx |
 | Package | LQFP100 | `CONFIRMED_DOCUMENT` | Phase 2 documents `05`, `07` |
-| Internal Flash | 1 MiB | `CONFIRMED_DOCUMENT` | Phase 2 documents |
+| Internal Flash | 512 KiB fitted capacity | `CONFIRMED_HARDWARE` | Approved memory contract; legacy VGT project label must not extend the linker region |
 | SRAM1 | 112 KiB, DMA-visible | `DERIVED_FROM_MCU_AF` | Verify against selected STM32F407 reference material in the implementation toolchain |
 | SRAM2 | 16 KiB, DMA-visible | `DERIVED_FROM_MCU_AF` | Same verification required |
 | CCM RAM | 64 KiB, CPU-only; not DMA-visible | `CONFIRMED_DOCUMENT` | Phase 2 RAM policy; exact linker use remains provisional |
@@ -308,7 +308,7 @@ Controlled application reset uses the reviewed system-reset mechanism after pers
 
 | Step | Action | Status at baseline |
 |---:|---|---|
-| 1 | Select STM32F407VGT6, LQFP100 | Confirmed |
+| 1 | Select STM32F407VET6, LQFP100 | Confirmed factory-fitted target |
 | 2 | Configure RCC and SWD debug | SWD confirmed; pins/boot straps require hardware evidence |
 | 3 | Configure 25-MHz HSE crystal and external 32.768-kHz LSE clock | Confirmed; current LSE bypass setting is correct |
 | 4 | Configure 168/168/42/84/48-MHz clock tree | Current CubeMX tree accepted provisionally; PHY supplies RMII REF_CLK |
@@ -347,10 +347,10 @@ Controlled application reset uses the reviewed system-reset mechanism after pers
 | Ethernet polling/IRQ model not selected for CycloneTCP | Network | Medium | No | No | Yes | Select after generated CycloneTCP driver review |
 | CycloneTCP generated inventory absent | Network RAM/tasks | Medium | No | No for skeleton | Yes | Generate then inventory resources; measure 49,152-byte envelope |
 | SRAM region allocation provisional | DMA/linker | Medium | No | No for CPU-only skeleton | Yes | Generate DMA inventory and linker map; assign sections |
-| LoRa radio profile/airtime open | Radio | Medium | No | No for pin/driver skeleton | Yes | Select profile and prove four-node 10-second feasibility |
-| RS-485 baud/timing open | Wired bus | Medium | No | Driver skeleton only | Yes | Select sensor profile and measure worst case |
+| LoRa airtime/range measurement pending | Radio | Medium | No | No for pin/driver skeleton | Yes | Profile is frozen; measure four-node 10-second feasibility and range |
+| RS-485 timing measurement pending | Wired bus | Medium | No | Driver skeleton only | Yes | 115200 8E1 is frozen; measure timeout/frame margins and sensor response |
 | Numeric task/IRQ priorities and stacks open | RTOS | Low initially | No | No | Yes | Measure latency and high-water behavior |
-| Bootloader compiled size unproven | Internal Flash | Medium | No | No for application skeleton | Yes | Build/map bootloader within sectors 0..4 |
+| Bootloader compiled size unproven | Internal Flash | Medium | No | No for application skeleton | Yes | Build/map bootloader within sectors 0..3 and prove end address does not exceed `0x0800FFFF` |
 
 Schematic and CubeMX evidence now expose the correction items above. No MCU alternate-function collision is visible in the reported pin set, and current DMA1 assignments do not conflict. USART6 DMA2 selection and PE0 EXTI0/NVIC remain to be completed and regenerated for verification.
 

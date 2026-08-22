@@ -23,6 +23,11 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdio.h>
+#include "os_port.h"
+#include "core/net.h"
+#include "drivers/mac/stm32f4xx_eth_driver.h"
+#include "drivers/phy/lan8742_driver.h"
 
 /* USER CODE END Includes */
 
@@ -33,6 +38,11 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define HWTEST_LAN8742_PHY_ADDRESS 0U
+#define HWTEST_IP_ADDRESS          "192.168.0.239"
+#define HWTEST_SUBNET_MASK         "255.255.255.0"
+#define HWTEST_GATEWAY             "0.0.0.0"
+#define HWTEST_MAC_ADDRESS         "02-AB-CD-EF-04-01"
 
 /* USER CODE END PD */
 
@@ -46,8 +56,6 @@
 ETH_TxPacketConfig TxConfig;
 ETH_DMADescTypeDef  DMARxDscrTab[ETH_RX_DESC_CNT]; /* Ethernet Rx DMA Descriptors */
 ETH_DMADescTypeDef  DMATxDscrTab[ETH_TX_DESC_CNT]; /* Ethernet Tx DMA Descriptors */
-
-CRC_HandleTypeDef hcrc;
 
 ETH_HandleTypeDef heth;
 
@@ -71,13 +79,7 @@ DMA_HandleTypeDef hdma_usart2_tx;
 DMA_HandleTypeDef hdma_usart6_rx;
 DMA_HandleTypeDef hdma_usart6_tx;
 
-/* Definitions for defaultTask */
-osThreadId_t defaultTaskHandle;
-const osThreadAttr_t defaultTask_attributes = {
-  .name = "defaultTask",
-  .stack_size = 128 * 4,
-  .priority = (osPriority_t) osPriorityNormal,
-};
+osThreadId defaultTaskHandle;
 /* USER CODE BEGIN PV */
 
 /* USER CODE END PV */
@@ -93,16 +95,54 @@ static void MX_SPI2_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_USART6_UART_Init(void);
 static void MX_I2C1_Init(void);
-static void MX_CRC_Init(void);
 static void MX_RNG_Init(void);
-void StartDefaultTask(void *argument);
+void StartDefaultTask(void const * argument);
 
 /* USER CODE BEGIN PFP */
+static void HwTest_Print(const char *text);
+static uint32_t HwTest_ReadW25q32JedecId(void);
+static uint8_t HwTest_Sht31Crc8(const uint8_t *data, uint32_t length);
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+static void HwTest_Print(const char *text)
+{
+  HAL_UART_Transmit(&huart6, (uint8_t *) text, (uint16_t) strlen(text), 1000U);
+}
+
+static uint32_t HwTest_ReadW25q32JedecId(void)
+{
+  uint8_t command = 0x9FU;
+  uint8_t id[3] = {0U, 0U, 0U};
+
+  HAL_GPIO_WritePin(W25Q32_CS_GPIO_Port, W25Q32_CS_Pin, GPIO_PIN_RESET);
+  if(HAL_SPI_Transmit(&hspi2, &command, 1U, 100U) == HAL_OK)
+  {
+    (void) HAL_SPI_Receive(&hspi2, id, sizeof(id), 100U);
+  }
+  HAL_GPIO_WritePin(W25Q32_CS_GPIO_Port, W25Q32_CS_Pin, GPIO_PIN_SET);
+
+  return ((uint32_t) id[0] << 16) | ((uint32_t) id[1] << 8) | id[2];
+}
+
+static uint8_t HwTest_Sht31Crc8(const uint8_t *data, uint32_t length)
+{
+  uint8_t crc = 0xFFU;
+
+  for(uint32_t i = 0U; i < length; i++)
+  {
+    crc ^= data[i];
+    for(uint32_t bit = 0U; bit < 8U; bit++)
+    {
+      crc = (crc & 0x80U) ? (uint8_t) ((crc << 1) ^ 0x31U) : (uint8_t) (crc << 1);
+    }
+  }
+
+  return crc;
+}
 
 /* USER CODE END 0 */
 
@@ -136,21 +176,110 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
-  MX_ETH_Init();
+  /* CycloneTCP configures the Ethernet MAC directly in the RTOS task. */
   MX_RTC_Init();
   MX_USART2_UART_Init();
   MX_SPI2_Init();
   MX_USART1_UART_Init();
   MX_USART6_UART_Init();
   MX_I2C1_Init();
-  MX_CRC_Init();
   MX_RNG_Init();
   /* USER CODE BEGIN 2 */
 
-  /* USER CODE END 2 */
+  char report[96];
+  uint32_t jedecId;
+  uint32_t randomValue = 0U;
+  RTC_TimeTypeDef rtcTime = {0};
+  RTC_DateTypeDef rtcDate = {0};
+  uint32_t i2cFound = 0U;
+  uint8_t shtCommand[2] = {0x24U, 0x00U};
+  uint8_t shtData[6] = {0U};
 
-  /* Init scheduler */
-  osKernelInitialize();
+  /* Enable the peripheral/Ethernet 3V3 rail before hardware tests. */
+  HAL_GPIO_WritePin(On_3v3_Per_GPIO_Port, On_3v3_Per_Pin, GPIO_PIN_SET);
+  HAL_Delay(20U);
+
+  HwTest_Print("\r\n[HWTEST] STM32F407 standalone start\r\n");
+  HwTest_Print("[HWTEST] UART6 PC6/PC7 115200 8N1: PASS\r\n");
+  HwTest_Print("[HWTEST] PD15 peripheral LDO: ON\r\n");
+
+  jedecId = HwTest_ReadW25q32JedecId();
+  (void) snprintf(report, sizeof(report),
+      "[HWTEST] W25Q32 JEDEC ID: %06lX (%s)\r\n",
+      (unsigned long) jedecId,
+      (jedecId == 0xEF4016UL) ? "PASS" : "CHECK");
+  HwTest_Print(report);
+
+  if((HAL_I2C_Master_Transmit(&hi2c1, (0x44U << 1), shtCommand,
+       sizeof(shtCommand), 100U) == HAL_OK))
+  {
+    HAL_Delay(20U);
+    if((HAL_I2C_Master_Receive(&hi2c1, (0x44U << 1), shtData,
+         sizeof(shtData), 100U) == HAL_OK) &&
+       (HwTest_Sht31Crc8(&shtData[0], 2U) == shtData[2]) &&
+       (HwTest_Sht31Crc8(&shtData[3], 2U) == shtData[5]))
+    {
+      uint32_t rawTemperature = ((uint32_t) shtData[0] << 8) | shtData[1];
+      uint32_t rawHumidity = ((uint32_t) shtData[3] << 8) | shtData[4];
+      int32_t temperatureCentiC = -4500 + (int32_t) ((17500UL * rawTemperature) / 65535UL);
+      uint32_t humidityCentiPercent = (10000UL * rawHumidity) / 65535UL;
+      (void) snprintf(report, sizeof(report),
+          "[HWTEST] SHT31: %ld.%02ld C, %lu.%02lu %%RH (CRC PASS)\r\n",
+          (long) (temperatureCentiC / 100),
+          (long) ((temperatureCentiC < 0 ? -temperatureCentiC : temperatureCentiC) % 100),
+          (unsigned long) (humidityCentiPercent / 100),
+          (unsigned long) (humidityCentiPercent % 100));
+    }
+    else
+    {
+      (void) snprintf(report, sizeof(report), "[HWTEST] SHT31: READ/CRC FAIL\r\n");
+    }
+  }
+  else
+  {
+    (void) snprintf(report, sizeof(report), "[HWTEST] SHT31: COMMAND FAIL\r\n");
+  }
+  HwTest_Print(report);
+
+  if(HAL_RNG_GenerateRandomNumber(&hrng, &randomValue) == HAL_OK)
+  {
+    (void) snprintf(report, sizeof(report),
+        "[HWTEST] RNG: %08lX (PASS)\r\n", (unsigned long) randomValue);
+  }
+  else
+  {
+    (void) snprintf(report, sizeof(report), "[HWTEST] RNG: FAIL\r\n");
+  }
+  HwTest_Print(report);
+
+  if((HAL_RTC_GetTime(&hrtc, &rtcTime, RTC_FORMAT_BIN) == HAL_OK) &&
+     (HAL_RTC_GetDate(&hrtc, &rtcDate, RTC_FORMAT_BIN) == HAL_OK))
+  {
+    (void) snprintf(report, sizeof(report),
+        "[HWTEST] RTC: %02u:%02u:%02u date %02u/%02u/%02u (PASS)\r\n",
+        rtcTime.Hours, rtcTime.Minutes, rtcTime.Seconds,
+        rtcDate.Date, rtcDate.Month, rtcDate.Year);
+  }
+  else
+  {
+    (void) snprintf(report, sizeof(report), "[HWTEST] RTC: FAIL\r\n");
+  }
+  HwTest_Print(report);
+
+  HwTest_Print("[HWTEST] I2C1 scan:");
+  for(uint16_t address = 1U; address < 128U; address++)
+  {
+    if(HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t) (address << 1), 1U, 5U) == HAL_OK)
+    {
+      (void) snprintf(report, sizeof(report), " 0x%02X", address);
+      HwTest_Print(report);
+      i2cFound++;
+    }
+  }
+  (void) snprintf(report, sizeof(report), " (%lu found)\r\n", (unsigned long) i2cFound);
+  HwTest_Print(report);
+
+  /* USER CODE END 2 */
 
   /* USER CODE BEGIN RTOS_MUTEX */
   /* add mutexes, ... */
@@ -169,16 +298,13 @@ int main(void)
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of defaultTask */
-  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+  /* definition and creation of defaultTask */
+  osThreadDef(defaultTask, StartDefaultTask, osPriorityNormal, 0, 512);
+  defaultTaskHandle = osThreadCreate(osThread(defaultTask), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
   /* USER CODE END RTOS_THREADS */
-
-  /* USER CODE BEGIN RTOS_EVENTS */
-  /* add events, ... */
-  /* USER CODE END RTOS_EVENTS */
 
   /* Start scheduler */
   osKernelStart();
@@ -240,32 +366,6 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
-}
-
-/**
-  * @brief CRC Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_CRC_Init(void)
-{
-
-  /* USER CODE BEGIN CRC_Init 0 */
-
-  /* USER CODE END CRC_Init 0 */
-
-  /* USER CODE BEGIN CRC_Init 1 */
-
-  /* USER CODE END CRC_Init 1 */
-  hcrc.Instance = CRC;
-  if (HAL_CRC_Init(&hcrc) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN CRC_Init 2 */
-
-  /* USER CODE END CRC_Init 2 */
-
 }
 
 /**
@@ -621,8 +721,14 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOE, LoRa_RXEN_Pin|LoRa_TXEN_Pin|LoRa_RST_Pin|LED_Blink_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOD, On_3v3_ESP_Pin|RST_SHT31_Pin|On_3v3_Lora_Pin|On_3v3_Per_Pin
-                          |PLC_OUTPUT_CH2_Pin|PLC_OUTPUT_CH3_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOD, On_3v3_ESP_Pin|On_3v3_Lora_Pin|PLC_OUTPUT_CH2_Pin
+                          |PLC_OUTPUT_CH3_Pin, GPIO_PIN_RESET);
+
+  /* PD15 powers the LAN8742 and must be high before MX_ETH_Init(). */
+  HAL_GPIO_WritePin(On_3v3_Per_GPIO_Port, On_3v3_Per_Pin, GPIO_PIN_SET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(RST_SHT31_GPIO_Port, RST_SHT31_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(eFuseON_GPIO_Port, eFuseON_Pin, GPIO_PIN_RESET);
@@ -692,12 +798,39 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(LoRa_EXTI_GPIO_Port, &GPIO_InitStruct);
 
+  /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(EXTI0_IRQn);
+
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
+
+void stm32f4xxEthInitGpio(NetInterface *interface)
+{
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+  (void) interface;
+  __HAL_RCC_SYSCFG_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  SYSCFG->PMC |= SYSCFG_PMC_MII_RMII_SEL;
+
+  GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+  GPIO_InitStruct.Alternate = GPIO_AF11_ETH;
+  GPIO_InitStruct.Pin = GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_7;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_13;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = GPIO_PIN_1 | GPIO_PIN_4 | GPIO_PIN_5;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+}
 
 /* USER CODE END 4 */
 
@@ -708,13 +841,62 @@ static void MX_GPIO_Init(void)
   * @retval None
   */
 /* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void *argument)
+void StartDefaultTask(void const * argument)
 {
   /* USER CODE BEGIN 5 */
+  uint32_t heartbeat = 0U;
+  char report[64];
+  error_t error;
+  NetInterface *interface;
+  Ipv4Addr ipv4Addr;
+  MacAddr macAddr;
+
+  (void) argument;
+  osDelay(20U);
+  error = netInit();
+  if(error)
+  {
+    (void) snprintf(report, sizeof(report),
+        "[HWTEST] CycloneTCP netInit: FAIL %ld\r\n", (long) error);
+    HwTest_Print(report);
+    Error_Handler();
+  }
+
+  interface = &netInterface[0];
+  netSetInterfaceName(interface, "eth0");
+  netSetHostname(interface, "iot-gateway");
+  macStringToAddr(HWTEST_MAC_ADDRESS, &macAddr);
+  netSetMacAddr(interface, &macAddr);
+  netSetDriver(interface, &stm32f4xxEthDriver);
+  netSetPhyDriver(interface, &lan8742PhyDriver);
+
+  error = netConfigInterface(interface);
+  if(error)
+  {
+    (void) snprintf(report, sizeof(report),
+        "[HWTEST] CycloneTCP interface: FAIL %ld\r\n", (long) error);
+    HwTest_Print(report);
+    Error_Handler();
+  }
+
+  ipv4StringToAddr(HWTEST_IP_ADDRESS, &ipv4Addr);
+  ipv4SetHostAddr(interface, ipv4Addr);
+  ipv4StringToAddr(HWTEST_SUBNET_MASK, &ipv4Addr);
+  ipv4SetSubnetMask(interface, ipv4Addr);
+  ipv4StringToAddr(HWTEST_GATEWAY, &ipv4Addr);
+  ipv4SetDefaultGateway(interface, ipv4Addr);
+  HwTest_Print("[HWTEST] CycloneTCP 192.168.0.239: STARTED\r\n");
+
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    HAL_GPIO_TogglePin(Clr_WDT_GPIO_Port, Clr_WDT_Pin);
+    HAL_GPIO_TogglePin(LED_Blink_GPIO_Port, LED_Blink_Pin);
+    (void) snprintf(report, sizeof(report),
+        "[HWTEST] heartbeat %lu Ethernet=%s\r\n",
+        (unsigned long) heartbeat++, interface->linkState ? "UP" : "DOWN");
+    HwTest_Print(report);
+    osDelay(1000);
   }
   /* USER CODE END 5 */
 }

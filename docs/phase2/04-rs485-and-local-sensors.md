@@ -8,7 +8,7 @@ No legacy wired protocol compatibility is required.
 
 ## Confirmed Architecture Inputs
 
-- Master MCU is STM32F407VGT6; exact peripheral, pin, DMA, and interrupt allocation remains deferred to the future CubeMX Resource Baseline.
+- Master MCU is factory-fitted STM32F407VET6; peripheral, pin, DMA, and interrupt allocation follows the CubeMX Resource Baseline.
 - Sensor + RS-485 Task owns SHT31, RS-485 transactions, isolated output execution, and protected wired-sensor power control.
 - Master is Modbus RTU client/controller; wired nodes are servers and never transmit unsolicited frames.
 - Maximum wired nodes: four fixed addresses.
@@ -144,7 +144,9 @@ Command values: `0` none, `1` apply time, `2` capture coherent measurement, `3` 
 
 No Modbus register range is allocated for history pages, historical records, history chunks, or export sessions. The Master may read or change only the node-local history interval through the normal asynchronous configuration transaction. Values below 300 seconds are rejected. ACK/admission does not mean persistence success; terminal success requires node-local W25Q32 write and read-back verification.
 
-## Wired Time Synchronization
+## Superseded Design History: Wired-Node Time Synchronization
+
+Version 1 does not synchronize a wired node calendar RTC and does not reject measurements for missing node calendar time. Wired nodes provide sequence/uptime; Gateway records its own RTC UTC at reception. The former exchange below is retained only as design history and shall not be implemented.
 
 ### Node Time States
 
@@ -201,14 +203,14 @@ While waiting, task uses event/deadline waits and services the nearest SHT31, ou
 ## Polling, Retry, and Timeout
 
 - Each enabled node is stagger-polled exactly once per fixed 10-second normal cycle using an absolute monotonic schedule.
-- While unavailable, a node may use a bounded 60-second recovery probe cadence. Successful communication and time confirmation restore the fixed normal cycle.
+- While unavailable, a node uses a bounded 60-second recovery probe cadence. Successful validated communication restores the fixed normal cycle.
 - Poll scheduling is staggered across four addresses.
 - Provisional response deadline: 200 ms after request TX completion; finalized from baud/frame/node measurements.
 - Read-only poll permits initial attempt plus one retry.
 - Time/configuration command permits initial plus two retries with idempotent transaction ID.
 - CRC, wrong address/function, malformed length, exception, and timeout are counted separately.
 - A silent node enters unavailable state after bounded failures but remains polled at a slower provisional 60-second recovery cadence.
-- Recovery success restores normal cadence after time confirmation.
+- Recovery success restores normal cadence after a valid response.
 
 ## Protected Sensor-Power Sequence
 
@@ -223,7 +225,7 @@ Power-on sequence:
 5. Observe available eFuse/fault indication.
 6. Initialize UART/bus receive state.
 7. Discover/configured-poll nodes 1..4.
-8. Require time synchronization before measurement acceptance.
+8. Attach Gateway RTC UTC reception time and source sequence/uptime before measurement publication; node calendar synchronization is not required.
 
 Power-off sequence stops new transactions, reaches bounded bus idle/cancel state, disables power, invalidates wired-node time/measurement publication state, and records the transition.
 
@@ -318,7 +320,7 @@ Task health means it continues SHT31 deadlines, bus state, timeout/recovery, tim
 - DMA/interrupt coalescing loses no buffered frame.
 - RS-485 timeout does not block output, power, SHT31, or health deadlines.
 - Every eFuse power cycle invalidates wired time and requires synchronization.
-- Measurement before time confirmation is rejected.
+- Measurement with invalid framing/CRC/identity is rejected; missing node calendar time is not a rejection reason.
 - Time readback within +/-1 second confirms; outside bound retries/fails.
 - 24-hour, RTC-fault, and drift-over-two-second resynchronization trigger correctly across tick wrap.
 - Generation change during segmented measurement read causes retry, not mixed record.
@@ -335,8 +337,8 @@ Task health means it continues SHT31 deadlines, bus state, timeout/recovery, tim
 
 - New Version 1 Modbus RTU protocol, Master controller only, four fixed server addresses.
 - Wired nodes never initiate unsolicited frames.
-- Master UTC assignment and confirmation are mandatory after boot/power cycle and every 24 hours or fault/drift trigger.
-- Wired measurement acceptance requires confirmed time within +/-1 second.
+- Version 1 does not assign calendar UTC to wired nodes; Gateway timestamps valid responses at reception.
+- Wired measurement acceptance requires valid identity/framing/CRC/data and does not depend on node calendar time.
 - Coherent weather block uses generation bracketing plus capability/present/valid masks.
 - Sensor + RS-485 Task uses a staged nearest-deadline state machine.
 - SHT31 uses periodic single-shot acquisition and independent CRC validation.

@@ -1,6 +1,6 @@
 # OTA, Bootloader, and Recovery
 
-> Audit-approved Version 1 simplification: `08-approved-implementation-decisions.md` supersedes the trial-boot/application-confirmation workflow described later in this document. A verified installation is accepted immediately and Main Application sends no post-install confirmation. Persistent install intent selects Slot A or Slot B independently of upload. The existing frozen bootloader and Qt implementation must be checked for this contract addition before either project is modified. Older trial-state text below is retained temporarily as design history and is not an implementation requirement.
+> Audit-approved Version 1 contract: a verified installation is accepted immediately and Main Application sends no post-install confirmation. Persistent install intent selects Slot A or Slot B independently of upload. The existing frozen bootloader and Qt implementation must be reconciled with this contract addition before either project is modified.
 
 ## Purpose
 
@@ -8,7 +8,7 @@ Define Master OTA, the Master-side slave OTA interface, permanent bootloader beh
 
 ## Confirmed Architecture and Security Inputs
 
-- The fitted Master reports device ID `0x413`, 512 KiB internal Flash, and 192 KiB SRAM including CCM RAM. The project part label remains STM32F407VGT6 pending BOM/marking correction.
+- The factory-fitted Master is STM32F407VET6, with 512 KiB internal Flash and 192 KiB SRAM including CCM RAM.
 - Permanent Master bootloader is `0x08000000..0x0800FFFF` (64 KiB).
 - Master application begins at `0x08010000` and has a maximum 448-KiB image region through `0x0807FFFF`.
 - Master W25Q32 has two 960-KiB Master slots and two 192-KiB slave-image staging slots.
@@ -102,7 +102,7 @@ The application validates authenticated admission, writes and reads back the new
 Before jumping, bootloader selects the newest committed Installed Application Descriptor A/B from `0x004000..0x005FFF` and verifies:
 
 - vector-table address is exactly `0x08010000`
-- initial stack pointer lies in an allowed STM32F407VGT6 SRAM region and satisfies alignment requirements
+- initial stack pointer lies in an allowed STM32F407VET6 SRAM region and satisfies alignment requirements
 - reset vector has Thumb bit set and points within `0x08010000..0x0807FFFF`
 - descriptor magic/version/generation/commit/CRC and target/hardware compatibility
 - declared image size is within 448 KiB and address arithmetic cannot overflow
@@ -127,17 +127,11 @@ Only bootloader writes IN_PROGRESS, SUCCESS, SUCCESS_RECOVERED, INSTALL_INTERRUP
 7. Read back and compute CRC over exactly the declared image size.
 8. Validate application vectors and compatibility metadata.
 9. Write/read-back the new Installed Application Descriptor.
-10. Write `TRIAL_BOOT_PENDING`, increment persistent trial-attempt state, and start the application.
+10. Commit successful installation/descriptor state as immediately accepted, then start the application when requested. No trial or application-confirmation state is created.
 
-## Superseded Design History: Trial Boot and Health Confirmation
+## Installation Acceptance
 
-This section is retained only to explain the earlier rollback design. It is superseded for Version 1 by the immediate-acceptance and explicit install-intent decisions in `08-approved-implementation-decisions.md`; it shall not be implemented as an application-confirmation handshake.
-
-Stable state values are `0=NONE`, `1=INSTALL_IN_PROGRESS`, `2=TRIAL_BOOT_PENDING`, `3=TRIAL_BOOT_CONFIRMED`, `4=TRIAL_BOOT_FAILED`, and `5=KNOWN_GOOD`. Trial-attempt limit is confirmed as 2; confirmation deadline remains open pending measurement.
-
-Bootloader preserves/protects the current known-good external slot before candidate installation. After all five tasks progress, Supervisor authorizes; Storage durably writes/verifies TRIAL_BOOT_CONFIRMED and reports success; Supervisor automatically resets. No reset occurs on persistence failure. Bootloader validates confirmation/descriptor/image, promotes KNOWN_GOOD power-loss safely, transfers protected-slot role, releases only the former slot, and boots normally. Network cannot confirm, promote, or reset.
-
-Reset before confirmation increments/evaluates persistent attempts. Up to two trial boots are allowed. Exhaustion reinstalls the preserved known-good slot when valid; otherwise bootloader enters stable serial recovery. No reset loop is permitted.
+After complete internal read-back, exact image CRC, vector validation, descriptor commit, and terminal-result commit, the installed firmware is accepted immediately. Version 1 defines no trial state, application confirmation, health promotion, or automatic rollback. A user may enter serial recovery and explicitly reinstall either retained valid slot.
 
 Forced A/B selection overrides semantic-version ordering only; it never bypasses validation.
 
@@ -148,7 +142,7 @@ If newest result is IN_PROGRESS after reset:
 1. Identify the intended slot/image from the result.
 2. Validate intended manifest/image.
 3. Compare internal Flash using the Installed Application Descriptor exact size and CRC.
-4. Exact match may write SUCCESS_RECOVERED for installation integrity only, then reconstructs/commits TRIAL_BOOT_PENDING when the image is not already KNOWN_GOOD; it never promotes or bypasses trial health confirmation.
+4. Exact match may write SUCCESS_RECOVERED and treat the verified installed image as accepted.
 5. No match with intended slot valid reinstalls from the beginning.
 6. Invalid intended slot with another compatible VALID slot uses normal AUTO fallback.
 7. No valid slot with an independently valid internal application writes INSTALL_INTERRUPTED and preserves/starts it.
@@ -162,27 +156,17 @@ No partial internal-Flash resume exists. Interrupted internal programming does n
 2. Consume explicit ENTER_RECOVERY and enter recovery.
 3. Process install request or interrupted installation.
 4. Validate Installed Application Descriptor and exact internal image.
-5. Evaluate trial/KNOWN_GOOD state before any jump.
-6. Resume pending trial, reconstruct missing pending state, rollback after attempt exhaustion, or boot KNOWN_GOOD normally.
+5. Validate the installed descriptor and exact internal image before any jump.
+6. Resume an interrupted installation from the selected valid slot, or wait for explicit serial-recovery selection when no valid installed application exists.
 7. If no safe application/rollback exists, remain in stable serial recovery.
 
-Power loss after descriptor commit but before TRIAL_BOOT_PENDING is detected by descriptor/image match without KNOWN_GOOD state. Bootloader commits/reconstructs pending state, evaluates/increments the two-attempt counter, and starts only as a trial image. No generic vector/CRC-valid path may jump to an unconfirmed candidate.
+Power loss during internal programming is recovered by revalidating the selected slot and restarting the bounded installation. Power loss after the verified descriptor/result commit leaves an accepted installed image. No generic vector-only path may bypass descriptor and exact-image CRC validation.
 
-## Trial Slot-Lock Invariant
+## Installation Slot-Lock Invariant
 
-OTA Workflow Metadata persistently identifies candidate slot, rollback known-good slot, request/descriptor generations, trial state, attempt count, and lock flags. While trial is pending, both candidate and rollback Master slots are locked against erase, upload, replacement, invalidation, and AUTO reuse; no new Master upload is admitted. Slave staging may proceed only when Storage fairness/health permits and cannot alter Master locks. Storage exposes lock reason/state; Network returns busy/conflict.
+OTA Workflow Metadata persistently identifies install intent, selected slot, request/descriptor generations, image identity, operation state, and terminal result. The active installation source is locked against replacement until completion. The other valid slot is retained when practical for user-selected recovery; no automatic health rollback or trial lock exists.
 
-The current external slot matching internal KNOWN_GOOD remains protected permanently until successful promotion transfers that role. Candidate upload is admitted only to the other slot. During trial both lock. Failed trial reinstalls/validates rollback, marks it KNOWN_GOOD/protected, invalidates candidate, and prevents reset loops. AUTO never selects the protected known-good slot for reuse.
-
-| Persistent state | Protected slot(s) | Permitted next action |
-|---|---|---|
-| No known-good | any remaining valid image retained | install safely or stable recovery |
-| KNOWN_GOOD | current known-good | upload candidate only to other slot |
-| Candidate uploaded / INSTALL_IN_PROGRESS / TRIAL_BOOT_PENDING | known-good + candidate | install/recover/trial only; no Master upload |
-| TRIAL_BOOT_CONFIRMED awaiting reset | known-good + candidate | controlled reset and promotion only |
-| TRIAL_BOOT_FAILED / rollback install | rollback + failed candidate retained | reinstall/verify rollback; invalidate candidate |
-| Rollback KNOWN_GOOD | rollback | normal boot; other slot may later become candidate |
-| Stable recovery | all remaining valid slots retained | serial recovery; no reset loop |
+The selected source slot is protected while installation is active. The other valid slot is retained when practical so the user can select it later in serial recovery. No automatic slot-role promotion or runtime-health rollback occurs.
 
 Sequence-based one-time consumption prevents request replay. Terminal result is written before start where required. Invalid requested slots fall through preserve/fallback/recovery rather than rebooting repeatedly. Boot-attempt/reset-reason counters may prevent repeated automatic launch of an application that immediately resets before declaring healthy; exact threshold is deferred to implementation timing review.
 
@@ -296,7 +280,7 @@ An upload session has a 5-second inter-frame inactivity timeout. Timeout or expl
 | `0x0013` | `UPLOAD_ABORT` | Host -> bootloader | Ends upload and may commit `INVALID` |
 | `0x0020` | `ERASE_SLOT` | Host -> bootloader | Erases selected unprotected external slot |
 | `0x0021` | `VALIDATE_SLOT` | Host -> bootloader | Read-only full manifest/BIN validation |
-| `0x0030` | `INSTALL_SLOT` | Host -> bootloader | Installs selected valid slot into application sectors 5..11 |
+| `0x0030` | `INSTALL_SLOT` | Host -> bootloader | Installs selected valid slot only into application sectors 4..7 (`0x08010000..0x0807FFFF`) |
 | `0x0031` | `START_APPLICATION` | Host -> bootloader | Starts only a fully validated permitted application |
 | `0x0032` | `RESET_DEVICE` | Host -> bootloader | Controlled MCU reset |
 | `0x8001` | `PROGRESS` | Bootloader -> host event | None |
@@ -344,7 +328,7 @@ Slot IDs are `0=A` and `1=B`; other values are rejected. The only Version 1 uplo
 
 `GET_DEVICE_INFO` success returns fixed numeric fields: product ID, MCU ID, hardware compatibility value/mask, bootloader semantic version, internal bootloader/application start/end addresses, W25Q32 JEDEC ID and capacity, reset cause, and supported protocol/capability flags. Exact payload size and offsets shall be compile-time asserted in the shared host/bootloader protocol codec; no strings or native C structures are transmitted.
 
-`GET_SLOT_INFO` request is 4 bytes: slot `0:1`, reserved `1:3`. Success reports slot state, manifest validity, compatibility result, image size/CRC/version/build identity, protection/lock flags, and last validation status. `GET_BOOT_STATE` reports selected installed descriptor generation, internal-image validation state, trial state/attempts, candidate and known-good slots, active long operation, and latest installation-result summary.
+`GET_SLOT_INFO` request is 4 bytes: slot `0:1`, reserved `1:3`. Success reports slot state, manifest validity, compatibility result, image size/CRC/version/build identity, protection/lock flags, install-intent state, and last validation status. `GET_BOOT_STATE` reports selected installed descriptor generation, internal-image validation state, selected install-intent slot, active long operation, and latest installation-result summary.
 
 ### Upload Begin and Slot Erase
 
@@ -397,9 +381,9 @@ Only after successful complete read-back does the bootloader program the mutable
 
 `INSTALL_SLOT` request is 8 bytes: slot `0:1`, reserved `1:3`, and validated confirmation value `4:4` equal to `0x494E5354` (ASCII `INST` little-endian). This confirmation prevents an accidental UI or stale generic command from initiating destructive internal-Flash work; it is not authentication.
 
-Before accepting installation, the bootloader revalidates the selected external slot, all lock/rollback invariants, manifest and image CRC, fixed target address, image size, and target compatibility. It then follows `Master Installation Flow`, writes persistent results, consumes applicable request state, and restricts every internal erase/program operation to `0x08010000..0x0807FFFF`. It returns `ACCEPTED`, emits bounded progress by phase/bytes, and emits `COMPLETE` only after internal read-back, exact CRC, vectors, descriptor, and trial-state persistence have reached a defined terminal state.
+Before accepting installation, the bootloader revalidates explicit install intent, the selected external slot, manifest and image CRC, fixed target address, image size, and target compatibility. It then follows `Master Installation Flow`, writes persistent results, consumes applicable request state, and restricts every internal erase/program operation to `0x08010000..0x0807FFFF`. It returns `ACCEPTED`, emits bounded progress, and emits `COMPLETE` only after internal read-back, exact CRC, vectors, descriptor, and accepted installation-result persistence reach a terminal state.
 
-`START_APPLICATION` has no payload. It never accepts an arbitrary address. It validates the Installed Application Descriptor, exact internal image CRC, vector table, stack pointer, reset vector, and trial/KNOWN_GOOD policy. On success the bootloader sends `OK`, waits for bounded TX completion, deinitializes bootloader DMA/peripherals, disables and clears interrupts, sets the application vector context/MSP according to the reviewed jump helper, and branches to the descriptor load address. Failure returns `NO_VALID_APPLICATION` or a more specific validation status and remains in recovery.
+`START_APPLICATION` has no payload. It never accepts an arbitrary address. It validates the Installed Application Descriptor, exact internal image CRC, vector table, stack pointer, and reset vector. On success the bootloader sends `OK`, waits for bounded TX completion, deinitializes bootloader DMA/peripherals, disables and clears interrupts, sets the application vector context/MSP according to the reviewed jump helper, and branches to the descriptor load address. Failure returns `NO_VALID_APPLICATION` or a more specific validation status and remains in recovery.
 
 `RESET_DEVICE` request is 4 bytes containing confirmation value `0x52535421` (ASCII `RST!` little-endian). The bootloader returns `OK`, waits for bounded TX completion, and performs a controlled system reset. It does not alter requests, slots, or installation state solely because reset was requested.
 
@@ -462,12 +446,10 @@ Storage/OTA core workspace is 2,304 bytes. Separate shared pools are 512-byte HT
 - Invalid stack pointer, reset vector, Thumb state, load address, target, hardware, size, manifest CRC, or image CRC prevents jump/install.
 - Power loss during internal erase/program recovers from a VALID slot from the beginning.
 - Installed application remains verifiable from its descriptor after the source external slot is overwritten.
-- Descriptor commit followed by power loss before trial-state commit reconstructs TRIAL_BOOT_PENDING; SUCCESS_RECOVERED never promotes KNOWN_GOOD.
-- Master candidate/rollback slot erase, upload, invalidation, and AUTO reuse are rejected throughout every pending trial state.
-- Trial confirmation occurs only after Supervisor observes fresh progress from all five tasks; two failed pre-confirmation boots restore known-good or enter stable recovery.
-- Durable confirmation triggers Supervisor reset; persistence failure does not reset, and power loss before reset promotes safely next boot.
-- Protected known-good slot cannot be erased/uploaded/AUTO-reused; both slots lock during trial and promotion transfers the protected role atomically.
-- Power interruption at every descriptor/trial immutable write, CRC write, verification, and commit step selects an old or new valid copy.
+- Descriptor/result commit followed by power loss reconstructs either the previous valid state or the new immediately accepted installed state.
+- Active installation rejects replacement/erase of its selected source slot; the other valid slot remains available for later user-selected recovery.
+- No trial confirmation, health promotion, automatic rollback, or Supervisor acceptance write exists.
+- Power interruption at every descriptor/result immutable write, CRC write, verification, and commit step selects an old or new valid copy.
 - CRC-32/ISO-HDLC known-vector and commit-exclusion tests pass.
 - IN_PROGRESS exact match writes SUCCESS_RECOVERED before start.
 - No-match reinstalls; no-slot preserves independently valid application with INSTALL_INTERRUPTED.
@@ -492,7 +474,7 @@ Storage/OTA core workspace is 2,304 bytes. Separate shared pools are 512-byte HT
 ### Open Decisions
 
 - Numeric Master/slave product, hardware, and protocol compatibility codes.
-- Bootloader watchdog and application-confirmation timing after measurement; trial-attempt limit is confirmed as two.
+- Bootloader watchdog timing after measured erase/program/verify operations.
 - Slave-project interface values listed above.
 
 ### Deferred Implementation Choices
@@ -501,7 +483,7 @@ Storage/OTA core workspace is 2,304 bytes. Separate shared pools are 512-byte HT
 
 ## Back-Annotation Required
 
-Back-annotate measured maximum serial-transfer/erase/install timing, application-confirmation timing, final bootloader size/RAM, and future slave-project interface values.
+Back-annotate measured maximum serial-transfer/erase/install timing, final bootloader size/RAM, and future slave-project interface values.
 
 ## Out of Scope
 

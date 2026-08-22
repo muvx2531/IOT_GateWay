@@ -10,7 +10,7 @@ Runtime State contains current application state only. It is not a historical lo
 
 ## Confirmed Architecture Inputs
 
-- Master MCU is STM32F407VGT6 with 192 KiB SRAM including CCM RAM.
+- Master MCU is factory-fitted STM32F407VET6 with 512 KiB Flash and 192 KiB SRAM including CCM RAM.
 - The Runtime State Module is passive and creates no task.
 - Exactly five application-owned tasks exist.
 - Each authoritative state domain has one designated writer.
@@ -175,7 +175,7 @@ For LoRa nodes, the source calendar timestamp is preserved from the packet. It i
 
 For onboard Master SHT31 measurements, calendar timestamp is captured from the Master RTC-derived time context at acquisition.
 
-For wired measurements, the source timestamp comes from the wired node's synchronized RTC and is preserved. Gateway separately stores its monotonic acquisition tick and never replaces source UTC with gateway acquisition time. Wired measurement acceptance stops whenever node time is unconfirmed/invalid and resumes only after successful Master-authoritative synchronization.
+For wired measurements, the source provides sample sequence/uptime rather than authoritative calendar UTC. Gateway stores its own RTC UTC reception timestamp and monotonic acquisition tick. Node calendar-time state is not an admission prerequisite.
 
 All age, offline, timeout, retry, and health calculations use wrap-safe 32-bit monotonic-tick arithmetic defined by document `01`.
 
@@ -222,20 +222,19 @@ Each LoRa entry contains at least:
 
 Errors that cannot be attributed safely to a valid `NodeN` are counted in LoRa-global diagnostics, not assigned to an arbitrary node.
 
-### Automatic Registration
+### Pairing-Gated Registration
 
-When LoRa Task receives a structurally valid Registration/Capability Report, or eligible startup Time Sync Request, from an unknown valid `NodeN`:
+When LoRa Task receives a structurally valid Registration/Capability Report from an unknown hardware UID while the physical USER-button pairing window is active:
 
 1. Search the fixed registry for an existing matching identity.
 2. If none exists, reserve one free entry under the LoRa-domain mutex.
 3. Initialize the entire entry deterministically.
-4. Set provisional registration and reserve short address 1..4.
+4. Bind the hardware UID, set provisional registration, and reserve the user-selected logical Node ID 1..4.
 5. Store startup registration capability as authoritative when supplied by Registration/Capability Report.
 6. Complete Registration Assignment/Confirmation.
-7. Complete Master-authoritative time synchronization.
-8. Permit Measurement Reports only after registration/address and time confirmation.
+7. Permit Measurement Reports after pairing and registration/address confirmation; store Gateway RTC UTC at reception with source sequence/uptime.
 
-No human approval is required. The first later accepted Measurement Report updates latest current state only.
+Outside the physical pairing window, an unknown UID is rejected and cannot create a registry entry. After pairing, the protocol exchange completes automatically. The first later accepted Measurement Report updates latest current state only.
 
 If no registry slot is available, startup admission is rejected, existing entries remain unchanged, and capacity diagnostics increment. An unknown/unregistered/unconfirmed Measurement Report is rejected and cannot bypass registration.
 
@@ -263,13 +262,9 @@ Online/offline evaluation uses the gateway reception tick of the latest structur
 
 ### LoRa Time and Capability Authority
 
-Master RTC is the authoritative UTC source. A node begins unsynchronized after boot and may not publish an accepted normal Measurement Report until the four-message synchronization exchange reaches confirmed terminal success.
+Master RTC reception UTC is the authoritative calendar timestamp. A paired and registered node publishes sample sequence and uptime and does not require a calendar RTC synchronization exchange in Version 1.
 
-Resynchronization is required at boot, every 24 hours, after RTC fault, after backup-battery-loss indication, and when observed drift exceeds two seconds. Successful confirmation requires returned slave UTC within plus or minus one second of the Master-verified value.
-
-Synchronization deadlines and retries use monotonic time. Failure leaves measurement publication prohibited while bounded diagnostics and retries continue.
-
-Registration/Capability Report establishes authoritative capability. Time Sync Request may create only provisional identity/session state, not capability. After confirmation, Measurement Reports must conform to authoritative capability. Capability changes are accepted only through a valid Registration/Capability Report; unexpected changes are rejected or marked pending conflict and never silently rewrite schema.
+Registration/Capability Report establishes authoritative capability. Measurement Reports must conform to it. Capability changes are accepted only through a valid Registration/Capability Report; unexpected changes are rejected or marked pending conflict and never silently rewrite schema.
 
 ## Wired-Sensor Registry and State
 
@@ -483,7 +478,7 @@ The authoritative state itself, including mutex and diagnostic allowance, is bud
 
 The earlier original 8-LoRa + 8-wired model required 12,032 bytes. After adding confirmed time/capability metadata, the current 4 + 4 model still saves 3,456 bytes (3.375 KiB), approximately 28.7 percent of that earlier budget.
 
-The confirmed STM32F407VGT6 preliminary SRAM budget accommodates this 8,576-byte Runtime State/snapshot allowance. Document `05` uses the full 2,816-byte snapshot and staged per-source JSON serialization; final approval still requires generated CycloneTCP resources, compiled structure sizes, linker placement, and map-file measurement.
+The confirmed STM32F407VET6 preliminary SRAM budget accommodates this 8,576-byte Runtime State/snapshot allowance. Document `05` uses the full 2,816-byte snapshot and staged per-source JSON serialization; final approval still requires generated CycloneTCP resources, compiled structure sizes, linker placement, and map-file measurement.
 
 Increasing LoRa/wired capacity requires recalculating Runtime State, HTTP response/workspace, protocol transactions, and communication timing, but not Master SHT31 history rate or Master log retention.
 
@@ -583,16 +578,15 @@ Task health is based on the owning task continuing to process updates, deadlines
 - Normal complete records enforce `PresentMask == CapabilityMask` and `ValidMask` as a subset, with record-count and encoding/length checks.
 - Numeric zero remains valid.
 - Missing optional field follows capability-aware protocol policy without accidental stale-value restoration.
-- Startup Registration/Capability Report or eligible Time Sync Request creates provisional registration; assignment and time confirmation are required before first Measurement Report publishes.
+- During the physical pairing window, Registration/Capability Report may create provisional registration; assignment confirmation is required before first Measurement Report publication.
 - Duplicate `NodeN` does not allocate a second entry.
 - Fifth LoRa node is rejected deterministically with capacity diagnostics.
 - Fifth wired sensor is rejected deterministically with capacity diagnostics.
 - Offline transition occurs at fixed 100 seconds using gateway monotonic reception time.
 - Structurally invalid packets do not refresh online state.
 - Return-from-offline packet marks online immediately and triggers no reporting-period query.
-- Unsynchronized/unconfirmed node Measurement Report is rejected and counted.
-- Boot, 24-hour, RTC-fault, backup-battery-loss, and drift-over-two-second conditions require synchronization.
-- Time confirmation permits measurement only when returned UTC is within plus or minus one second.
+- Unpaired or registration-unconfirmed node Measurement Report is rejected and counted.
+- Gateway stamps accepted measurements with its RTC UTC reception time; node uptime/sequence remains source metadata.
 - Provisional capability becomes authoritative only through Registration/Capability Report.
 - Unexpected measurement capability change cannot silently rewrite confirmed schema.
 - Tick rollover preserves age and offline calculations.
@@ -617,12 +611,12 @@ Task health is based on the owning task continuing to process updates, deadlines
 - Canonical weather units, Bat/RSSI/WD/Rain/accR contracts, and DT enum `0=None, 1=Rain, 2=Snow, 3=Hail` are confirmed; only product ranges/raw normalization and RK400 translation remain profile-specific.
 - Capability, presence, and validity are represented separately.
 - Normal complete records require `PresentMask == CapabilityMask`; `ValidMask` is a subset.
-- Master RTC is authoritative UTC; LoRa and wired measurement publication requires confirmed synchronization.
+- Master RTC reception UTC is authoritative; LoRa and wired nodes require pairing/configured identity and valid transport data, not calendar-time synchronization.
 - LoRa capability authority is established and changed only through Registration/Capability Report; Measurement Reports never create or rewrite it.
 - Unsupported fields are omitted, supported invalid fields are `null`, and zero remains valid.
-- Source calendar timestamp and gateway monotonic reception/acquisition time remain separate.
+- Source uptime/sequence, Gateway RTC UTC reception time, and Gateway monotonic reception/acquisition time remain separate.
 - System Supervisor is the designated writer of application-visible RTC-derived time context.
-- LoRa automatic registration begins from a structurally valid Registration/Capability Report or eligible startup Time Sync Request, followed by assignment confirmation and time confirmation before measurement.
+- LoRa registration is gated by physical pairing of the hardware UID; after pairing, Registration/Capability and address confirmation proceed automatically before measurement.
 - Registry capacity exhaustion rejects the new source without disturbing existing state.
 - LoRa online/offline state uses fixed 100-second timeout and gateway monotonic reception time.
 - Diagnostic counters saturate; protocol sequences and state generations use explicit modular behavior.
@@ -631,7 +625,7 @@ Task health is based on the owning task continuing to process updates, deadlines
 ### Open Decisions
 
 - Confirm product-specific valid ranges/raw normalization for canonical-unit fields, exact RK400-13 raw-to-canonical DT translation, and Rain product maximum.
-- Confirm exact compiled structure sizes and linker placement within STM32F407VGT6 SRAM after generated CycloneTCP resources and map-file data are available.
+- Confirm exact compiled structure sizes and linker placement within STM32F407VET6 SRAM after generated CycloneTCP resources and map-file data are available.
 
 These are owned cross-document dependencies, not unowned architecture decisions. The synchronization mechanism and logical state ownership are resolved and shall be back-annotated into `01-freertos-runtime-design.md` during final consistency review.
 
@@ -659,7 +653,7 @@ Before Phase 2 exit, update `01-freertos-runtime-design.md` with:
 
 Runtime State and snapshot storage is provisionally budgeted at 8,576 bytes for four LoRa nodes and four wired sensors, including synchronization/capability metadata. This remains 3,456 bytes below the earlier original 8 + 8 budget.
 
-The bounded design is feasible within the confirmed STM32F407VGT6 preliminary budget. Final fit is not claimed until generated CycloneTCP resources, compiled structures, task stacks, heap/pools, and linker/map placement are measured.
+The bounded design is feasible within the confirmed STM32F407VET6 preliminary budget. Final fit is not claimed until generated CycloneTCP resources, compiled structures, task stacks, heap/pools, and linker/map placement are measured.
 
 No Runtime State architecture contradiction or unbounded allocation requirement has been identified.
 

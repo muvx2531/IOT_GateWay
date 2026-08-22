@@ -23,7 +23,7 @@ This document defines the logical RTOS-object topology and preliminary finite ap
 ## Confirmed Architecture Inputs
 
 - The runtime uses FreeRTOS.
-- The Master MCU is STM32F407VGT6 with 1 MiB internal Flash and 192 KiB SRAM including CCM RAM.
+- The factory-fitted Master MCU is STM32F407VET6 with 512 KiB internal Flash and 192 KiB SRAM including CCM RAM.
 - Version 1 uses preemptive FreeRTOS scheduling.
 - The application has five application-level tasks:
   1. System Supervisor Task
@@ -131,7 +131,7 @@ BUSY/status waits and SPI transactions use bounded monotonic deadlines. Stale or
 
 No other application task accesses E22/SX1262 device state, chip select, radio FIFO, DIO control, BUSY state, or radio reset pin. The SPI2 HAL handle and DMA transaction state belong only to the passive Shared SPI2 Bus Module.
 
-Time-sync request, response, confirmation, and terminal-result processing uses the same bounded DIO/SPI event model and driver-owned packet buffers as other LoRa traffic. LoRa Task may remain healthy while every node is unsynchronized when it continues bounded synchronization attempts, deadlines, radio processing, and diagnostics.
+Version 1 has no Sensor-Node calendar-time synchronization transaction. LoRa Task accepts node sample sequence/uptime and records Gateway RTC UTC at reception; radio processing and diagnostics remain bounded.
 
 #### Sensor + RS-485 Task
 
@@ -820,7 +820,7 @@ A remote node being offline, an RS-485 sensor not responding, a client disconnec
 
 The Supervisor shall distinguish a recoverable subsystem fault being handled by a progressing owner task from failure of the task itself. A task that continues bounded recovery work may remain healthy; a task that stops meaningful progress beyond its approved bound shall inhibit watchdog servicing.
 
-System Supervisor observes LoRa synchronization health through bounded Runtime State snapshots and diagnostics. It does not execute LoRa time synchronization. A progressing unsynchronized node is distinguished from a stalled LoRa Task.
+System Supervisor observes LoRa transport and registration health through bounded Runtime State snapshots and diagnostics. Sensor-Node calendar synchronization is not a Version 1 health condition.
 
 All five application tasks are mandatory health participants. Repetitive heartbeat messages are insufficient; each task exposes responsibility-appropriate meaningful progress and bounded execution state.
 
@@ -919,7 +919,7 @@ Instrumentation shall be bounded and shall not make debug UART availability a co
 | LoRa radio IRQ | Minimal DIO/EXTI ISR signals pending work; IRQ status/payload handled in task context | Confirmed policy; exact EXTI/pins open | This document and future CubeMX Resource Baseline |
 | LoRa packet buffers | Bounded driver-owned buffers; notifications never contain payload | Confirmed policy; sizes open | `03-lora-application-protocol.md` |
 | LoRa protocol/driver RAM | Two 240-byte RX, one 240-byte TX, fixed transaction/OTA state; 2,048-byte provisional total | Confirmed provisional | `03` |
-| LoRa time synchronization | Four-message bounded protocol, monotonic deadlines, no measurement acceptance before confirmation | Confirmed | `03-lora-application-protocol.md` |
+| LoRa timestamping | Node sequence/uptime plus Gateway RTC UTC at reception; no node calendar-time prerequisite | Confirmed | `03`, `08` |
 | LoRa SPI/DMA | Bounded SPI transactions required; DMA use not assumed | Open | `03` and future CubeMX Resource Baseline |
 | Local service UART | One physical UART with mode-dependent application/bootloader ownership | Confirmed | This document and `07-ota-bootloader-recovery.md` |
 | Local UART authorization | Physical access is trusted; no credentials or privilege model | Confirmed | This document; separate from authenticated web access in `05` |
@@ -939,12 +939,12 @@ Instrumentation shall be bounded and shall not make debug UART availability a co
 | Static buffers | Required and bounded; inventory/size open | Open | `02`-`07` |
 | Persistent storage | Storage task is the application runtime owner | Confirmed | `06-storage-logging-time.md` |
 | Pre-scheduler Flash owner | Single-threaded Platform Bootstrap Context, followed by explicit Storage-task handover | Confirmed | This document with record details from `06`/`07` |
-| Master firmware layout | Bootloader `0x08000000..0x0801FFFF`; application `0x08020000..0x080FFFFF` | Confirmed | `07` |
+| Master firmware layout | Bootloader `0x08000000..0x0800FFFF` (64 KiB, sectors 0..3); application `0x08010000..0x0807FFFF` (448 KiB, sectors 4..7) | Confirmed | `07`, `08` |
 | Master external Flash layout | Two Master slots, two slave staging slots, exact log and reserve partitions | Confirmed | `06` |
 
 ### Preliminary Master SRAM Budget
 
-STM32F407VGT6 provides 192 KiB total SRAM including 64 KiB CCM RAM. DMA/Ethernet-visible buffers must be placed in DMA-accessible SRAM rather than CCM; final linker placement remains part of implementation and CubeMX review.
+STM32F407VET6 provides 192 KiB total SRAM including 64 KiB CCM RAM. DMA/Ethernet-visible buffers must be placed in DMA-accessible SRAM rather than CCM; final linker placement remains part of implementation and CubeMX review.
 
 | Category | Bytes | Counted in / exclusion |
 |---|---:|---|
@@ -982,7 +982,7 @@ Restricting Master history to SHT31 reduces the provisional event queue from 4,0
 ## Verification and Failure-Injection Requirements
 
 - Instantiate every application object in the complete inventory statically at its selected finite capacity; force each full/exhaustion path and verify reset cancellation and diagnostics.
-- Trial-boot confirmation is withheld until all five mandatory tasks show fresh meaningful progress; Network cannot create confirmation.
+- No trial-boot confirmation exists in Version 1; watchdog health remains independent of firmware acceptance.
 - Four local operations reserve Supervisor-owned table slots before dispatch; the fifth rejects. Wake congestion, cancellation, owner timeout, and UART TX delay cannot destroy committed terminal state; IDs reuse only after expiry/release.
 - Reset clears volatile local operations; notification congestion cannot hide terminal state because Supervisor scans the table.
 - Upload/export pools cannot be double-owned or leaked across cancellation/reset, and pool RAM plus queue-object allowance is counted exactly once.
@@ -1087,7 +1087,7 @@ The implementation shall later verify at least:
 - E22-900M22S/SX1262 is an SPI radio owned exclusively by the LoRa Task; it is not modeled as a transparent UART modem.
 - E22 DIO/EXTI ISR work is minimal, while IRQ-status handling, FIFO reads, packet buffering, and recovery occur in LoRa Task context.
 - LoRa Task exclusively owns node time-sync protocol execution and rejects normal Measurement Reports until node time is confirmed.
-- System Supervisor observes synchronization health but does not execute LoRa time synchronization.
+- System Supervisor observes LoRa transport/registration health; Sensor-Node calendar synchronization is absent.
 - Coherent runtime-state snapshots are used for longer readers.
 - ISR/DMA handlers perform minimal work and hand off to owning task context.
 - SHT31 and RS-485 share one task using staged, event-driven operation.
@@ -1118,10 +1118,10 @@ The implementation shall later verify at least:
 - Application runtime and bootloader recovery own the single physical UART in mutually exclusive modes.
 - CycloneTCP is pinned to version 2.5.2 and will be generated through STM32CubeMX; exact generated resources remain subject to back-annotation.
 - cJSON runs only in Network / HTTP Task using once-initialized hooks, a fixed arena, static input/output buffers, and no general `malloc()`/`free()`.
-- Master application origin is `0x08020000`; the permanent 128-KiB bootloader is outside normal application write and OTA scope.
+- Master application origin is `0x08010000`; the permanent 64-KiB bootloader at `0x08000000..0x0800FFFF` is outside normal application write and OTA scope. Application erase/program is limited to sectors 4..7 through `0x0807FFFF`.
 - Current cadence is fixed: SHT31 1 second, LoRa reports 10 seconds, each wired-node poll 10 seconds; history intervals alone are configurable 300..86,400 seconds, default 300.
 - Specifically, SHT31 acquisition/current-state update occurs exactly once every 1 second; each synchronized LoRa node reports exactly once every 10 seconds; each enabled wired node is stagger-polled exactly once every 10-second normal cycle. All use absolute monotonic schedules.
-- Supervisor authorizes trial-boot confirmation only after all five mandatory tasks show fresh meaningful progress; Storage persists confirmation and bootloader consumes it next boot.
+- Supervisor never authorizes or persists firmware acceptance; verified installation is accepted immediately and recovery image selection is user-driven through serial recovery.
 
 ### Open Decisions
 

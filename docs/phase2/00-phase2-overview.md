@@ -14,7 +14,7 @@ The audit-approved implementation decisions in `08-approved-implementation-decis
 
 The following Phase 1 decisions are inputs to Phase 2 and shall not be changed silently:
 
-- The gateway is based on STM32F407 and FreeRTOS.
+- The gateway is based on factory-fitted STM32F407VET6 and FreeRTOS.
 - CycloneTCP provides the Ethernet, TCP/IP, HTTP, and local web-service foundation through the LAN8742 interface.
 - The system operates only on the trusted local LAN in Version 1.
 - Public weather monitoring and current-weather JSON are read-only and available without authentication to multiple concurrent local clients.
@@ -38,7 +38,7 @@ The following Phase 1 decisions are inputs to Phase 2 and shall not be changed s
 - Timekeeping uses the STM32F407 RTC backup domain with 32.768 kHz LSE and CR1220 backup battery.
 - ESP32, USB CDC, cloud connectivity, MQTT, VPN, port forwarding, and public-internet operation are outside Version 1 scope.
 
-Confirmed audit refinements: Gateway remains an HTTP server and clients pull current JSON; MQTT is absent. Gateway calendar time comes only from STM32 RTC and is set explicitly through the local Web UI; NTP/SNTP is absent. The fitted MCU/application boundary is 512 KiB total internal Flash with Main Application at `0x08010000..0x0807FFFF`. Full values and precedence are recorded in `08-approved-implementation-decisions.md`.
+Confirmed audit refinements: Gateway remains an HTTP server and clients pull current JSON; MQTT is absent. Gateway calendar time comes only from STM32 RTC and is set explicitly through the local Web UI; NTP/SNTP is absent. Sensor Nodes publish uptime/sequence and do not require calendar-time synchronization. The factory-fitted MCU is STM32F407VET6 with 512 KiB total internal Flash and Main Application at `0x08010000..0x0807FFFF`. Full values and precedence are recorded in `08-approved-implementation-decisions.md`.
 
 Confirmed Phase 2 refinement: the device-local historical-ownership decision supersedes the generic Phase 1 wording that could be read as sending every accepted remote measurement to the Master logger. Task ownership is unchanged, but only Master SHT31 events enter Master W25Q32; LoRa and wired nodes retain their own history locally. Frozen Phase 1 files remain unchanged and this explicit refinement is the governing detailed-design interpretation.
 
@@ -73,7 +73,7 @@ Phase 2 shall use the following eight documents:
    - Master, wired-sensor, and LoRa-node runtime structures; node capacity; field capability and validity; current-state updates; coherent snapshots; counters; online/offline state; and concurrency rules.
 
 4. `03-lora-application-protocol.md`
-   - Measurement and command message classes, packet validation, automatic registration, configuration query/change flows, acknowledgments, retries, timeouts, duplicate handling, and the boundary between OTA workflow and LoRa transport.
+   - Measurement and command message classes, packet validation, pairing-gated registration, configuration query/change flows, acknowledgments, retries, timeouts, duplicate handling, and the boundary between OTA workflow and LoRa transport.
 
 5. `04-rs485-and-local-sensors.md`
    - Onboard SHT31 acquisition, RS-485 sensor-bus state machine, DMA-assisted I/O, wired-sensor polling and validation, eFuse-controlled sensor power, isolated PLC outputs, and timing constraints.
@@ -289,8 +289,8 @@ The future `.ioc` project shall implement the approved resource baseline. It sha
 ## Initial Status
 
 - Phase 1 architecture baseline: frozen
-- Master hardware baseline: STM32F407VGT6, 1 MiB Flash, 192 KiB SRAM including CCM RAM
-- Master firmware layout: 128-KiB permanent bootloader and application origin `0x08020000` with 896-KiB maximum region
+- Master hardware baseline: factory-fitted STM32F407VET6, 512 KiB internal Flash, 192 KiB SRAM including CCM RAM
+- Master firmware layout: 64-KiB permanent bootloader at `0x08000000..0x0800FFFF` (sectors 0..3) and 448-KiB application at `0x08010000..0x0807FFFF` (sectors 4..7)
 - `01-freertos-runtime-design.md`: core design drafted/reviewed; generated CycloneTCP and measured timing/stack back-annotations remain open
 - `02-runtime-state-data-model.md`: drafted and cross-document semantics synchronized; compiled-size verification remains open
 - `03-lora-application-protocol.md`: drafted; RF profile is audit-confirmed and measured airtime/timing margins remain open

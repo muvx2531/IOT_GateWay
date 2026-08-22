@@ -92,7 +92,7 @@ The full response is not constructed as one cJSON tree. Network obtains the boun
 - Basic Local-LAN credential security prefers PBKDF2-HMAC-SHA-256 with unique hardware-random salt at least 128 bits, stored algorithm/version/work factor, and derived verifier. Iterations are measured for approximately 20–50 ms without disturbing mandatory deadlines.
 - PBKDF2 absence is not a blocker. Reviewed fallback is versioned salted SHA-256 over an unambiguous encoding containing domain separator, salt length, salt, password length, and password bytes. Algorithm/version identifies the selected scheme; plaintext, reversible storage, CRC, unsalted hash, constant salt, and silent substitution are prohibited.
 - Login admission permits at most one expensive credential verification per monotonic second. Excess/repeated attempts receive bounded rejection/delay and increment failed/rate-limited/RNG-failed counters without blocking public service or acquisition.
-- Successful login creates session and CSRF tokens with at least 128 bits entropy each using STM32F407VGT6 hardware RNG.
+- Successful login creates session and CSRF tokens with at least 128 bits entropy each using STM32F407VET6 hardware RNG.
 - RNG failure fails closed and creates no session. RTC-only, tick-only, MAC-only, constant, or unseeded-PRNG fallback is prohibited.
 - Tokens use bounded encoding, comparisons avoid obvious early-exit timing leakage where practical, and token bytes are cleared on logout, timeout, and reset.
 - Session cookie is `HttpOnly` and `SameSite=Strict`; lack of HTTPS is an accepted trusted-LAN limitation.

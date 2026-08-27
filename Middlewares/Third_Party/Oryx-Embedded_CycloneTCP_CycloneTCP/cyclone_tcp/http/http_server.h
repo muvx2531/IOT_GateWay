@@ -122,8 +122,15 @@
 #endif
 
 //Stack size required to run the HTTP server
+//Raised from the vendor default of 650 words (~2.5 KiB): live GDB debugging
+//(breaking on vApplicationStackOverflowHook) confirmed the per-connection
+//"HTTP Connection" task - not defaultTask - overflows this during the OTA
+//upload path (HandleOtaUpload -> OtaWorkflow_WriteChunk/FinishUpload ->
+//W25Q32_Program/Read -> HAL SPI, plus several 256-byte local buffers).
+//IOT_GateWay has no project-level net_config.h override, so this vendor
+//default is the value actually in effect.
 #ifndef HTTP_SERVER_STACK_SIZE
-   #define HTTP_SERVER_STACK_SIZE 650
+   #define HTTP_SERVER_STACK_SIZE 2048
 #elif (HTTP_SERVER_STACK_SIZE < 1)
    #error HTTP_SERVER_STACK_SIZE parameter is not valid
 #endif

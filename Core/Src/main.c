@@ -27,7 +27,11 @@
 #include "os_port.h"
 #include "core/net.h"
 #include "drivers/mac/stm32f4xx_eth_driver.h"
-#include "drivers/phy/lan8742_driver.h"
+#include "network_service.h"
+#include "ota_service.h"
+#include "ota_workflow.h"
+#include "auth_service.h"
+#include "led_status.h"
 
 /* USER CODE END Includes */
 
@@ -88,7 +92,7 @@ osThreadId defaultTaskHandle;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_DMA_Init(void);
-static void MX_ETH_Init(void);
+static void MX_ETH_Init(void) __attribute__((unused));
 static void MX_RTC_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_SPI2_Init(void);
@@ -144,6 +148,41 @@ static uint8_t HwTest_Sht31Crc8(const uint8_t *data, uint32_t length)
   return crc;
 }
 
+/* Diagnostic hooks enabled in FreeRTOSConfig.h (configCHECK_FOR_STACK_OVERFLOW,
+   configUSE_MALLOC_FAILED_HOOK) after a stack-overflow/heap-exhaustion bug
+   went unreported: the affected task simply stopped running (observed via
+   GDB as the CPU idling) with no log line and no fault. Per
+   docs/phase2/01-freertos-runtime-design.md ("FreeRTOS assertions and
+   stack-overflow hooks enter the bounded fatal path without ordinary serial
+   logging or blocking operations"), this drives PE1 directly with the
+   documented "Fatal fault" pattern (continuous 60 ms on / 60 ms off, see
+   README's PE1 Status LED table) instead of the blocking HAL_UART_Transmit
+   this file uses elsewhere for normal diagnostics - no library calls that
+   assume a healthy stack/heap, no watchdog service, so the external
+   watchdog provides the actual bounded reset. */
+static void EnterFatalPath(void)
+{
+  for (;;)
+  {
+    HAL_GPIO_WritePin(LED_Blink_GPIO_Port, LED_Blink_Pin, GPIO_PIN_SET);
+    for (volatile uint32_t i = 0; i < 2000000UL; i++) { }
+    HAL_GPIO_WritePin(LED_Blink_GPIO_Port, LED_Blink_Pin, GPIO_PIN_RESET);
+    for (volatile uint32_t i = 0; i < 2000000UL; i++) { }
+  }
+}
+
+void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
+{
+  (void)xTask;
+  (void)pcTaskName;
+  EnterFatalPath();
+}
+
+void vApplicationMallocFailedHook(void)
+{
+  EnterFatalPath();
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -197,6 +236,8 @@ int main(void)
 
   /* Enable the peripheral/Ethernet 3V3 rail before hardware tests. */
   HAL_GPIO_WritePin(On_3v3_Per_GPIO_Port, On_3v3_Per_Pin, GPIO_PIN_SET);
+  LedStatus_Init(HAL_GetTick());
+  LedStatus_Process(HAL_GetTick());
   HAL_Delay(20U);
 
   HwTest_Print("\r\n[HWTEST] STM32F407 standalone start\r\n");
@@ -279,6 +320,12 @@ int main(void)
   (void) snprintf(report, sizeof(report), " (%lu found)\r\n", (unsigned long) i2cFound);
   HwTest_Print(report);
 
+  /* Platform bootstrap is the only pre-scheduler W25Q32 reader. Runtime
+     ownership transfers to the Storage + OTA task in the next milestone. */
+  OtaService_Init();
+  OtaWorkflow_Init(&hspi2);
+  AuthService_Init(&hrng);
+
   /* USER CODE END 2 */
 
   /* USER CODE BEGIN RTOS_MUTEX */
@@ -299,7 +346,15 @@ int main(void)
 
   /* Create the thread(s) */
   /* definition and creation of defaultTask */
-  osThreadDef(defaultTask, StartDefaultTask, osPriorityNormal, 0, 512);
+  /* 512 words (2 KiB) was too small: the OTA upload path's deep call chain
+     (HandleOtaUpload -> OtaWorkflow_WriteChunk/FinishUpload -> W25Q32_Program/
+     Read -> HAL SPI) plus its stacked local buffers (chunk[256], verify[256],
+     buffer[256], etc.) overflowed it, corrupting adjacent memory and later
+     HardFaulting inside FreeRTOS's PendSV context switch - confirmed via a
+     live GDB session breaking on HardFault_Handler, whose backtrace showed
+     "corrupt stack" at the next PendSV after an OTA upload. Normal GET
+     requests never approached this depth, which is why only uploads crashed. */
+  osThreadDef(defaultTask, StartDefaultTask, osPriorityNormal, 0, 2048);
   defaultTaskHandle = osThreadCreate(osThread(defaultTask), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
@@ -845,58 +900,56 @@ void StartDefaultTask(void const * argument)
 {
   /* USER CODE BEGIN 5 */
   uint32_t heartbeat = 0U;
+  uint32_t watchdogTick;
+  uint32_t reportTick;
   char report[64];
-  error_t error;
   NetInterface *interface;
-  Ipv4Addr ipv4Addr;
-  MacAddr macAddr;
 
   (void) argument;
   osDelay(20U);
-  error = netInit();
-  if(error)
+  if(NetworkService_Start() != NO_ERROR)
   {
-    (void) snprintf(report, sizeof(report),
-        "[HWTEST] CycloneTCP netInit: FAIL %ld\r\n", (long) error);
-    HwTest_Print(report);
+    HwTest_Print("[APP] Ethernet/HTTP startup: FAIL\r\n");
     Error_Handler();
   }
-
-  interface = &netInterface[0];
-  netSetInterfaceName(interface, "eth0");
-  netSetHostname(interface, "iot-gateway");
-  macStringToAddr(HWTEST_MAC_ADDRESS, &macAddr);
-  netSetMacAddr(interface, &macAddr);
-  netSetDriver(interface, &stm32f4xxEthDriver);
-  netSetPhyDriver(interface, &lan8742PhyDriver);
-
-  error = netConfigInterface(interface);
-  if(error)
-  {
-    (void) snprintf(report, sizeof(report),
-        "[HWTEST] CycloneTCP interface: FAIL %ld\r\n", (long) error);
-    HwTest_Print(report);
-    Error_Handler();
-  }
-
-  ipv4StringToAddr(HWTEST_IP_ADDRESS, &ipv4Addr);
-  ipv4SetHostAddr(interface, ipv4Addr);
-  ipv4StringToAddr(HWTEST_SUBNET_MASK, &ipv4Addr);
-  ipv4SetSubnetMask(interface, ipv4Addr);
-  ipv4StringToAddr(HWTEST_GATEWAY, &ipv4Addr);
-  ipv4SetDefaultGateway(interface, ipv4Addr);
-  HwTest_Print("[HWTEST] CycloneTCP 192.168.0.239: STARTED\r\n");
+  interface = NetworkService_GetInterface();
+  watchdogTick = osKernelSysTick();
+  reportTick = watchdogTick;
+  HwTest_Print("[APP] CycloneTCP + HTTP 192.168.0.239: STARTED\r\n");
 
   /* Infinite loop */
   for(;;)
   {
-    HAL_GPIO_TogglePin(Clr_WDT_GPIO_Port, Clr_WDT_Pin);
-    HAL_GPIO_TogglePin(LED_Blink_GPIO_Port, LED_Blink_Pin);
-    (void) snprintf(report, sizeof(report),
-        "[HWTEST] heartbeat %lu Ethernet=%s\r\n",
-        (unsigned long) heartbeat++, interface->linkState ? "UP" : "DOWN");
-    HwTest_Print(report);
-    osDelay(1000);
+    uint32_t now = osKernelSysTick();
+    OtaStatusSnapshot ota;
+
+    OtaService_GetStatus(&ota);
+    if(ota.state == OTA_RUNTIME_BUSY)
+      LedStatus_SetState(LED_STATUS_OTA_BUSY, now);
+    else if(ota.state == OTA_RUNTIME_FAULT)
+      LedStatus_SetState(LED_STATUS_DEGRADED, now);
+    else if(!interface->linkState)
+      LedStatus_SetState(LED_STATUS_NETWORK_WAIT, now);
+    else
+      LedStatus_SetState(LED_STATUS_RUNNING, now);
+    LedStatus_Process(now);
+
+    if((now - watchdogTick) >= 500U)
+    {
+      watchdogTick = now;
+      HAL_GPIO_TogglePin(Clr_WDT_GPIO_Port, Clr_WDT_Pin);
+    }
+
+    if((now - reportTick) >= 5000U)
+    {
+      reportTick = now;
+      (void) snprintf(report, sizeof(report),
+          "[APP] heartbeat %lu Ethernet=%s LED=%u\r\n",
+          (unsigned long) heartbeat++, interface->linkState ? "UP" : "DOWN",
+          (unsigned int)LedStatus_GetState());
+      HwTest_Print(report);
+    }
+    osDelay(50U);
   }
   /* USER CODE END 5 */
 }
@@ -930,10 +983,13 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
+  /* Fatal state deliberately stops external-watchdog service. Interrupts stay
+     enabled so the HAL time base can drive the unmistakable PE1 pattern. */
+  LedStatus_SetState(LED_STATUS_FATAL, HAL_GetTick());
   while (1)
   {
+    LedStatus_Process(HAL_GetTick());
+    __WFI();
   }
   /* USER CODE END Error_Handler_Debug */
 }

@@ -87,9 +87,9 @@ WRITING is never installable and is interpreted as INVALID after reset. Any uplo
 
 ## Boot Request and Controlled Reset
 
-All boot request, result, descriptor, trial, workflow, and manifest parsing uses the exact little-endian envelope/payload offsets, lengths, CRC ranges, state words, A/B addresses, and rejection rules defined by the `Exact Persistent Binary Codec` in `06`; bootloader uses explicit decode helpers and never casts Flash bytes to native structures.
+All active boot request, result, workflow, and manifest parsing uses the exact little-endian envelope/payload offsets, lengths, CRC ranges, state words, A/B addresses, and rejection rules defined by the `Exact Persistent Binary Codec` in `06`; bootloader uses explicit decode helpers and never casts Flash bytes to native structures.
 
-The exact metadata map is: Boot Request A/B `0x000000..0x001FFF`; Installation Result A/B `0x002000..0x003FFF`; Installed Application Descriptor A/B `0x004000..0x005FFF`; Trial Boot/Application Confirmation A/B `0x006000..0x007FFF`; OTA Workflow Metadata A/B `0x008000..0x009FFF`; growth/recovery reserve `0x00A000..0x00FFFF`. Each A/B copy owns one 4-KiB sector and no record update erases another record type.
+The exact metadata map is: Boot Request A/B `0x000000..0x001FFF`; Installation Result A/B `0x002000..0x003FFF`; reserved legacy metadata `0x004000..0x007FFF`; OTA Workflow Metadata A/B `0x008000..0x009FFF`; growth/recovery reserve `0x00A000..0x00FFFF`. Reserved legacy descriptor/trial bytes are not read as permission to run an APP.
 
 Redundant A/B boot-request records contain magic, format, request sequence, request code, selected slot, target/version summary, and CRC-32.
 
@@ -97,18 +97,20 @@ Requests are NORMAL_BOOT, ENTER_RECOVERY, INSTALL_AUTO, INSTALL_SLOT_A, and INST
 
 The application validates authenticated admission, writes and reads back the newer request, returns the bounded accepted/restarting response when practical, then asks Supervisor for controlled reset. Network and Storage do not reset the MCU directly. Bootloader copies an accepted non-normal request into RAM and consumes it with a newer NORMAL_BOOT record before destructive action when practical.
 
-## Master Application Validity
+## Master Application Runnability
 
-Before jumping, bootloader selects the newest committed Installed Application Descriptor A/B from `0x004000..0x005FFF` and verifies:
+Starting the Main APP is deliberately independent of W25Q32 metadata. Before a
+jump the bootloader performs only these sanity checks:
 
-- vector-table address is exactly `0x08010000`
-- initial stack pointer lies in an allowed STM32F407VET6 SRAM region and satisfies alignment requirements
-- reset vector has Thumb bit set and points within `0x08010000..0x0807FFFF`
-- descriptor magic/version/generation/commit/CRC and target/hardware compatibility
-- declared image size is within 448 KiB and address arithmetic cannot overflow
-- CRC of internal Flash over the exact descriptor image size matches the descriptor CRC
+- vector-table address is the fixed `0x08010000`
+- initial stack pointer is aligned and lies in STM32F407 SRAM or CCM
+- reset vector has the Thumb bit set and points within `0x08010000..0x0807FFFF`
 
-The descriptor also contains source request generation, semantic version, build identity, load address, source external slot, installation state, and reserved extension. Validation never requires the original external slot to remain unchanged. Basic vector plausibility alone does not prove validity. If no valid descriptor exists, only an explicitly implemented safe legacy/recovery path may proceed; size or CRC metadata is never invented.
+The boot decision does not read a descriptor, manifest, image size, image CRC,
+version, build identity, slot state, or W25Q32 health. These checks are not an
+authenticity/security gate; they only prevent branching to an erased or plainly
+invalid vector table. Consequently an APP programmed directly by ST-Link is
+runnable without first passing through the OTA workflow.
 
 ## Installation Result Ownership
 
@@ -126,12 +128,12 @@ Only bootloader writes IN_PROGRESS, SUCCESS, SUCCESS_RECOVERED, INSTALL_INTERRUP
 6. Program from external slot into `0x08010000` using bounded chunks.
 7. Read back and compute CRC over exactly the declared image size.
 8. Validate application vectors and compatibility metadata.
-9. Write/read-back the new Installed Application Descriptor.
-10. Commit successful installation/descriptor state as immediately accepted, then start the application when requested. No trial or application-confirmation state is created.
+9. Program the first two vector words last so an interrupted install remains non-runnable.
+10. Recheck the completed internal image CRC and vectors, then report successful installation. No installed descriptor, trial state, or application-confirmation state is created.
 
 ## Installation Acceptance
 
-After complete internal read-back, exact image CRC, vector validation, descriptor commit, and terminal-result commit, the installed firmware is accepted immediately. Version 1 defines no trial state, application confirmation, health promotion, or automatic rollback. A user may enter serial recovery and explicitly reinstall either retained valid slot.
+After complete internal read-back, exact image CRC, and vector validation, the OTA installation is complete. The CRC result belongs to that installation operation and is not re-required on later boots. Version 1 defines no installed descriptor, trial state, application confirmation, health promotion, or automatic rollback. A user may enter serial recovery and explicitly reinstall either retained valid slot.
 
 Forced A/B selection overrides semantic-version ordering only; it never bypasses validation.
 
@@ -141,30 +143,28 @@ If newest result is IN_PROGRESS after reset:
 
 1. Identify the intended slot/image from the result.
 2. Validate intended manifest/image.
-3. Compare internal Flash using the Installed Application Descriptor exact size and CRC.
-4. Exact match may write SUCCESS_RECOVERED and treat the verified installed image as accepted.
+3. Treat the internal APP as runnable only when its vector table passes the fixed-address checks.
+4. Do not infer or reconstruct image size/CRC for a directly programmed APP.
 5. No match with intended slot valid reinstalls from the beginning.
 6. Invalid intended slot with another compatible VALID slot uses normal AUTO fallback.
-7. No valid slot with an independently valid internal application writes INSTALL_INTERRUPTED and preserves/starts it.
+7. No valid slot with a runnable internal application preserves/starts that application.
 8. Neither valid enters stable serial recovery.
 
 No partial internal-Flash resume exists. Interrupted internal programming does not invalidate a still-complete external VALID slot.
 
 ## Boot Decision and Loop Prevention
 
-1. Validate all persistent request/result/descriptor/trial/workflow records.
+1. Process active persistent request/result/workflow records when present.
 2. Consume explicit ENTER_RECOVERY and enter recovery.
 3. Process install request or interrupted installation.
-4. Validate Installed Application Descriptor and exact internal image.
-5. Validate the installed descriptor and exact internal image before any jump.
-6. Resume an interrupted installation from the selected valid slot, or wait for explicit serial-recovery selection when no valid installed application exists.
-7. If no safe application/rollback exists, remain in stable serial recovery.
+4. After the 30-second recovery window, check only internal APP vectors.
+5. Jump when vectors are runnable; otherwise remain in serial recovery.
 
-Power loss during internal programming is recovered by revalidating the selected slot and restarting the bounded installation. Power loss after the verified descriptor/result commit leaves an accepted installed image. No generic vector-only path may bypass descriptor and exact-image CRC validation.
+Power loss during internal programming leaves the vector table erased because OTA installation programs it last. The next boot therefore remains in recovery instead of jumping into a partial image. This install-time ordering preserves a simple vector-only boot decision without requiring a descriptor or full-image CRC on every reset.
 
 ## Installation Slot-Lock Invariant
 
-OTA Workflow Metadata persistently identifies install intent, selected slot, request/descriptor generations, image identity, operation state, and terminal result. The active installation source is locked against replacement until completion. The other valid slot is retained when practical for user-selected recovery; no automatic health rollback or trial lock exists.
+OTA Workflow Metadata persistently identifies install intent, selected slot, request generation, image identity, operation state, and terminal result. The active installation source is locked against replacement until completion. The other valid slot is retained when practical for user-selected recovery; no automatic health rollback or trial lock exists.
 
 The selected source slot is protected while installation is active. The other valid slot is retained when practical so the user can select it later in serial recovery. No automatic slot-role promotion or runtime-health rollback occurs.
 
@@ -225,10 +225,10 @@ The protocol provides corruption detection and transfer coordination, not authen
 On every reset the bootloader first establishes board-safe GPIO levels, initializes minimum clock/GPIO state, and validates persistent boot state. It enters serial recovery when any of these conditions is true:
 
 - a valid one-time `ENTER_RECOVERY` request was consumed
-- no independently valid internal application and no valid rollback/install source exist
+- the internal APP vector table is not runnable
 - the host sends at least three `0x00` delimiter bytes followed by a valid `HELLO` frame during the bounded startup recovery window
 
-The startup recovery window is 30,000 ms from completion of minimum USART6 initialization. A valid `HELLO` received during the window enters recovery and returns `HELLO` success. Noise, malformed frames, or unsupported versions do not extend the window. When persistent state already requires stable recovery, the window has no expiry and the bootloader remains available until reset or a validated application-start command succeeds.
+The startup recovery window is 30,000 ms from completion of minimum USART6 initialization. A valid `HELLO` received during the window enters recovery and returns `HELLO` success. Noise, malformed frames, or unsupported versions do not extend the window. When the internal vector table is not runnable, the window expires into stable recovery and the bootloader remains available until reset or a successful vector-checked application-start command.
 
 `HELLO` is the only request accepted with session ID zero and sequence zero. A successful response assigns a nonzero 32-bit session ID. The host echoes that ID in every later frame. A new successful `HELLO` abandons any volatile prior session, clears the parser and duplicate-response cache, and starts request sequence at one. Session IDs prevent delayed bytes from a previous connection from acting in the current session; they are not secrets or security tokens and do not require RNG.
 
@@ -280,8 +280,9 @@ An upload session has a 5-second inter-frame inactivity timeout. Timeout or expl
 | `0x0013` | `UPLOAD_ABORT` | Host -> bootloader | Ends upload and may commit `INVALID` |
 | `0x0020` | `ERASE_SLOT` | Host -> bootloader | Erases selected unprotected external slot |
 | `0x0021` | `VALIDATE_SLOT` | Host -> bootloader | Read-only full manifest/BIN validation |
+| `0x0022` | `ERASE_ALL` | Host -> bootloader | Maintenance erase of the complete 4-MiB W25Q32 |
 | `0x0030` | `INSTALL_SLOT` | Host -> bootloader | Installs selected valid slot only into application sectors 4..7 (`0x08010000..0x0807FFFF`) |
-| `0x0031` | `START_APPLICATION` | Host -> bootloader | Starts only a fully validated permitted application |
+| `0x0031` | `START_APPLICATION` | Host -> bootloader | Starts the fixed Main APP address when its vector table is runnable |
 | `0x0032` | `RESET_DEVICE` | Host -> bootloader | Controlled MCU reset |
 | `0x8001` | `PROGRESS` | Bootloader -> host event | None |
 | `0x8002` | `COMPLETE` | Bootloader -> host event | Reports terminal result of accepted long operation |
@@ -313,8 +314,8 @@ Unknown commands return `UNSUPPORTED_COMMAND`. Version 1 has no generic read-mem
 | `0x0030` | `FLASH_TIMEOUT` | External or internal Flash remained busy beyond its bound |
 | `0x0031` | `FLASH_PROGRAM_ERROR` | Program or read-back comparison failed |
 | `0x0032` | `FLASH_ERASE_ERROR` | Erase or erased-state verification failed |
-| `0x0033` | `INTERNAL_VERIFY_ERROR` | Installed descriptor, vector, or internal image verification failed |
-| `0x0034` | `NO_VALID_APPLICATION` | No permitted application can be started |
+| `0x0033` | `INTERNAL_VERIFY_ERROR` | OTA installation read-back, CRC, or vector verification failed |
+| `0x0034` | `NO_VALID_APPLICATION` | Main APP vector table is not runnable |
 | `0x0035` | `ABORTED` | Operation was explicitly aborted or timed out |
 | `0x00FF` | `INTERNAL_ERROR` | Bounded unexpected bootloader failure |
 
@@ -328,7 +329,7 @@ Slot IDs are `0=A` and `1=B`; other values are rejected. The only Version 1 uplo
 
 `GET_DEVICE_INFO` success returns fixed numeric fields: product ID, MCU ID, hardware compatibility value/mask, bootloader semantic version, internal bootloader/application start/end addresses, W25Q32 JEDEC ID and capacity, reset cause, and supported protocol/capability flags. Exact payload size and offsets shall be compile-time asserted in the shared host/bootloader protocol codec; no strings or native C structures are transmitted.
 
-`GET_SLOT_INFO` request is 4 bytes: slot `0:1`, reserved `1:3`. Success reports slot state, manifest validity, compatibility result, image size/CRC/version/build identity, protection/lock flags, install-intent state, and last validation status. `GET_BOOT_STATE` reports selected installed descriptor generation, internal-image validation state, selected install-intent slot, active long operation, and latest installation-result summary.
+`GET_SLOT_INFO` request is 4 bytes: slot `0:1`, reserved `1:3`. Success reports slot state, manifest validity, compatibility result, image size/CRC/version/build identity, protection/lock flags, install-intent state, and last validation status. `GET_BOOT_STATE` byte 0 reports vector-based APP runnability, independently of W25Q32 manifest/CRC state; the remaining fields report active upload state and progress.
 
 ### Upload Begin and Slot Erase
 
@@ -347,6 +348,14 @@ Slot IDs are `0=A` and `1=B`; other values are rejected. The only Version 1 uplo
 Before erase the bootloader rejects protected/locked slots, impossible sizes, malformed metadata, overflow, unsupported state transitions, an unverified W25Q32 identity/capacity, or any physical range outside the selected 960-KiB Master slot. After validation it returns `ACCEPTED`, assigns a nonzero operation ID, erases only the selected slot, verifies erased state, constructs/programs/read-back verifies the manifest with state `WRITING`, and emits `COMPLETE`. The `COMPLETE` payload gives operation ID, operation type, terminal status, selected slot, and next image offset zero.
 
 `ERASE_SLOT` has slot plus three reserved-zero bytes and follows the same protection, range, progress, timeout, and completion rules. Erase never changes the other slot or any metadata/configuration partition.
+
+`ERASE_ALL` is an explicit maintenance exception to normal partition ownership. Its exact
+four-byte request payload is ASCII `WIPE` (`57 49 50 45` on the wire). Any other length or
+value returns `INVALID_ARGUMENT` without modifying Flash. An accepted request erases
+`0x000000..0x3FFFFF`, including both OTA slots and every metadata/configuration/log/reserved
+partition, and reports sector progress followed by `COMPLETE`. It never erases STM32 internal
+Flash, so vector-based APP runnability is unchanged. The host UI shall require a destructive
+confirmation before sending this command.
 
 ### Image Transfer
 
@@ -381,9 +390,9 @@ Only after successful complete read-back does the bootloader program the mutable
 
 `INSTALL_SLOT` request is 8 bytes: slot `0:1`, reserved `1:3`, and validated confirmation value `4:4` equal to `0x494E5354` (ASCII `INST` little-endian). This confirmation prevents an accidental UI or stale generic command from initiating destructive internal-Flash work; it is not authentication.
 
-Before accepting installation, the bootloader revalidates explicit install intent, the selected external slot, manifest and image CRC, fixed target address, image size, and target compatibility. It then follows `Master Installation Flow`, writes persistent results, consumes applicable request state, and restricts every internal erase/program operation to `0x08010000..0x0807FFFF`. It returns `ACCEPTED`, emits bounded progress, and emits `COMPLETE` only after internal read-back, exact CRC, vectors, descriptor, and accepted installation-result persistence reach a terminal state.
+Before accepting installation, the bootloader revalidates explicit install intent, the selected external slot, manifest and image CRC, fixed target address, image size, and target compatibility. It then follows `Master Installation Flow` and restricts every internal erase/program operation to `0x08010000..0x0807FFFF`. It writes the vector words last and emits `COMPLETE` only after internal read-back, exact CRC, and vector verification succeed.
 
-`START_APPLICATION` has no payload. It never accepts an arbitrary address. It validates the Installed Application Descriptor, exact internal image CRC, vector table, stack pointer, and reset vector. On success the bootloader sends `OK`, waits for bounded TX completion, deinitializes bootloader DMA/peripherals, disables and clears interrupts, sets the application vector context/MSP according to the reviewed jump helper, and branches to the descriptor load address. Failure returns `NO_VALID_APPLICATION` or a more specific validation status and remains in recovery.
+`START_APPLICATION` has no payload and never accepts an arbitrary address. It checks only the stack pointer and Thumb reset vector at fixed address `0x08010000`; it does not read W25Q32 or calculate an image CRC. On success the bootloader sends `OK`, waits for bounded TX completion, deinitializes bootloader DMA/peripherals, disables and clears interrupts, sets VTOR/MSP, restores reset-like `PRIMASK=0` after clearing pending IRQs, and branches to the reset vector. Failure returns `NO_VALID_APPLICATION` and remains in recovery.
 
 `RESET_DEVICE` request is 4 bytes containing confirmation value `0x52535421` (ASCII `RST!` little-endian). The bootloader returns `OK`, waits for bounded TX completion, and performs a controlled system reset. It does not alter requests, slots, or installation state solely because reset was requested.
 
@@ -425,7 +434,7 @@ Host and bootloader tests shall cover COBS known vectors, zero-containing payloa
 
 | Resource | Value | Status |
 |---|---:|---|
-| Permanent bootloader internal Flash | 64 KiB | Confirmed; current Debug image uses 38,880 loadable Flash bytes and ends at `0x080097E7`, leaving 26,648 bytes |
+| Permanent bootloader internal Flash | 64 KiB | Confirmed; Bootloader 1.1.1 Debug BIN is 38,612 bytes, ends at `0x080096D3`, and leaves 26,924 bytes |
 | Master application internal Flash | 448 KiB | Confirmed fitted-device maximum |
 | Master external slot | 960 KiB each x2 | Confirmed |
 | Slave external staging slot | 192 KiB each x2; 128-KiB BIN envelope | Confirmed Master-side |
@@ -443,17 +452,17 @@ Storage/OTA core workspace is 2,304 bytes. Separate shared pools are 512-byte HT
 - Bootloader rejects any erase/program range below `0x08010000`, beyond `0x0807FFFF`, overflowing arithmetic, or crossing the reserved boundary.
 - Option-byte/write-protection commissioning check detects an unprotected permanent region where protection is required.
 - A maximum 448-KiB image installs through sector 7; one extra byte is rejected before erase.
-- Invalid stack pointer, reset vector, Thumb state, load address, target, hardware, size, manifest CRC, or image CRC prevents jump/install.
+- Invalid stack pointer, reset vector, or Thumb state prevents jump. Invalid target, size, manifest CRC, or image CRC prevents OTA install but does not gate a later normal boot.
 - Power loss during internal erase/program recovers from a VALID slot from the beginning.
-- Installed application remains verifiable from its descriptor after the source external slot is overwritten.
-- Descriptor/result commit followed by power loss reconstructs either the previous valid state or the new immediately accepted installed state.
+- A complete APP written directly by ST-Link runs without W25Q32 metadata.
+- Erased vectors after an interrupted OTA install keep the device in serial recovery.
 - Active installation rejects replacement/erase of its selected source slot; the other valid slot remains available for later user-selected recovery.
 - No trial confirmation, health promotion, automatic rollback, or Supervisor acceptance write exists.
-- Power interruption at every descriptor/result immutable write, CRC write, verification, and commit step selects an old or new valid copy.
+- Power interruption during OTA metadata/image writes never makes an incomplete slot installable.
 - CRC-32/ISO-HDLC known-vector and commit-exclusion tests pass.
 - IN_PROGRESS exact match writes SUCCESS_RECOVERED before start.
 - No-match reinstalls; no-slot preserves independently valid application with INSTALL_INTERRUPTED.
-- Both slots and internal application invalid enter stable serial recovery.
+- Both slots invalid and an internal APP with non-runnable vectors enter stable serial recovery.
 - Forced slot never bypasses validation; consumed requests cannot replay.
 - Master and slave slot capacity/partition overlap tests match document `06`.
 - Gateway reset/LoRa retry exhaustion preserves OTA ownership and requires full slave-transfer restart.

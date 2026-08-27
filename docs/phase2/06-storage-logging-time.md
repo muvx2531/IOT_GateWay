@@ -76,8 +76,8 @@ No frozen dual-slot requirement is reduced. The 60-KiB unused tail inside each M
 |---|---|---|---|
 | `0x000000..0x001FFF` | `0x000000`, `0x001000` | Boot Request A/B | Application through Storage |
 | `0x002000..0x003FFF` | `0x002000`, `0x003000` | Installation Result A/B | Bootloader only |
-| `0x004000..0x005FFF` | `0x004000`, `0x005000` | Installed Application Descriptor A/B | Bootloader only |
-| `0x006000..0x007FFF` | `0x006000`, `0x007000` | Legacy trial/application-confirmation allocation; reserved pending boot-contract reconciliation | Version 1 Main Application does not write post-install confirmation; do not reuse until frozen bootloader/Qt contract is reconciled |
+| `0x004000..0x005FFF` | `0x004000`, `0x005000` | Reserved legacy installed-descriptor allocation | No Version 1 writer; erased/legacy data is ignored for APP start |
+| `0x006000..0x007FFF` | `0x006000`, `0x007000` | Reserved legacy trial/application-confirmation allocation | No Version 1 writer; do not reuse without a new format contract |
 | `0x008000..0x009FFF` | `0x008000`, `0x009000` | OTA Workflow Metadata A/B | Storage |
 | `0x00A000..0x00FFFF` | six sectors | Metadata growth/recovery reserve | No normal writer |
 
@@ -111,14 +111,14 @@ Interrupted WRITING copies are ignored. If both required configuration copies fa
 
 ## CRC-32 and Commit Rules
 
-All Master persistent records, manifests, installed descriptors, boot requests/results, confirmation records, and whole images use `CRC-32/ISO-HDLC`: width 32, polynomial `0x04C11DB7`, reflected representation `0xEDB88320`, init `0xFFFFFFFF`, RefIn/RefOut true, final XOR `0xFFFFFFFF`, check value for ASCII `123456789` equal to `0xCBF43926`. Stored CRC integers are little-endian. CRC provides accidental-corruption detection only.
+All active Master persistent records, manifests, boot requests/results, and whole images use `CRC-32/ISO-HDLC`: width 32, polynomial `0x04C11DB7`, reflected representation `0xEDB88320`, init `0xFFFFFFFF`, RefIn/RefOut true, final XOR `0xFFFFFFFF`, check value for ASCII `123456789` equal to `0xCBF43926`. Stored CRC integers are little-endian. CRC provides accidental-corruption detection only.
 
 - Payload CRC covers payload bytes only; Header CRC covers immutable header bytes only.
 - Mutable commit/state words are outside immutable CRC coverage.
 - Historical record and sector commit words are excluded from immutable CRCs.
 - No CRC-covered byte changes after its CRC is written.
 - Slot mutable state uses a separate word outside immutable manifest CRC coverage.
-- Boot request/result/descriptor/confirmation records use the same immutable-plus-commit rule.
+- Boot request/result records use the same immutable-plus-commit rule.
 
 NOR-safe state words are `ERASED=0xFFFFFFFF`, `WRITING=0xFFFFFFFE`, `COMMITTED=0xFFFFFFFC`, and `INVALID=0xFFFFFFF8`. Transitions only program `1 -> 0`; reuse requires erase.
 
@@ -147,8 +147,6 @@ Maximum payload is 4,032 bytes. Valid selection requires known type/version, exa
 |---|---|---|---:|---|
 | Boot Request | Storage -> bootloader | `000000/001000` | 32 / 96 | `0 seq:4, 4 code:2, 6 slot:1, 7 reserved:1, 8 target:4, 12 semver:6, 18 reserved:14` |
 | Installation Result | bootloader -> application | `002000/003000` | 48 / 112 | `0 result_seq:4, 4 source_req:4, 8 action:2, 10 slot:1, 11 code:1, 12 semver:6, 18 detail:2, 20 reserved:28` |
-| Installed Application Descriptor | bootloader -> bootloader/application | `004000/005000` | 80 / 144 | `0 request_gen:4, 4 semver:6, 10 build_id:16, 26 product:4, 30 mcu:4, 34 hw:8, 42 load:4, 46 size:4, 50 image_crc:4, 54 source_slot:1, 55 install_state:1, 56 reserved:24` |
-| Trial/Confirmation | Storage and bootloader by state ownership | `006000/007000` | 48 / 112 | `0 descriptor_gen:4, 4 state:1, 5 attempts:1, 6 candidate:1, 7 rollback:1, 8 confirmation_gen:4, 12 role_flags:4, 16 reason:4, 20 reserved:28` |
 | OTA Workflow | Storage -> bootloader/application | `008000/009000` | 64 / 128 | `0 candidate_gen:4, 4 rollback_gen:4, 8 candidate_slot:1, 9 known_good_slot:1, 10 trial_state:1, 11 attempts:1, 12 lock_flags:4, 16 candidate_id:16, 32 known_good_id:16, 48 reserved:16` |
 | Master Configuration | Storage -> application | `010000/011000` | 2,048 / 2,112 | fixed versioned TLV area; canonical ordering, zero-filled remainder, duplicates/unknown mandatory TLVs rejected |
 | Engineering Credential | Storage -> Network | `020000/021000` | 128 / 192 | `0 algorithm:2, 2 verifier_version:2, 4 salt_len:2, 6 verifier_len:2, 8 work_factor:4, 12 salt:32, 44 verifier:64, 108 reserved:20` |
@@ -158,11 +156,13 @@ Each Master slot reserves one 4,096-byte erase sector for its manifest, but the 
 
 Compile-time and host-vector tests verify every offset/length, sector fit/non-overlap, little-endian round trip, CRC range, commit exclusion, state transition, generation wrap selection, unknown-version rejection, and reserved-byte rule.
 
-## Installed Descriptor and Trial Confirmation Storage
+## Reserved Legacy Boot Metadata
 
-Installed Application Descriptor A/B records are bootloader-owned and contain magic/version, generation, source request generation, semantic version, build identity, target product/MCU/hardware compatibility, load address, exact image size, whole-image CRC-32, source slot, installation state, commit word, record CRC, and reserved extension.
-
-The former trial/application-confirmation state machine is superseded for Version 1 by `08-approved-implementation-decisions.md`. A verified installation is accepted immediately and Main Application writes no post-install confirmation. The legacy A/B allocation remains reserved until the frozen bootloader/Qt contract is reconciled; application storage must not repurpose or erase it speculatively.
+The former Installed Application Descriptor and trial/application-confirmation
+allocations remain reserved only to avoid repartitioning W25Q32. Version 1 does
+not create, update, or read these records when deciding whether to run the Main
+APP. APP runnability comes only from the internal vector table at `0x08010000`.
+Manifest size/CRC remains local to OTA slot validation and installation.
 
 For Version 1, OTA workflow metadata persists upload/install progress, explicit install intent, selected slot, image identity, and terminal installation result. It does not contain application confirmation, trial attempts, health promotion, or automatic rollback state. A previously valid image should be retained in the non-selected slot when practical so the user can reinstall it through serial recovery.
 
@@ -282,7 +282,7 @@ W25Q32 partition arithmetic is exact for the confirmed envelopes. Final measured
 - Maximum 128-KiB slave BIN plus manifest fits both `0x030000` slots; one extra byte is rejected.
 - No operation can address the 64-KiB reserve or another partition accidentally.
 - Power loss at every A/B erase/write/commit step selects old or new valid copy.
-- Power loss at every immutable write, CRC write, descriptor/trial update, read-back, and final commit selects a valid old or new state.
+- Power loss at every active immutable write, CRC write, read-back, and final commit selects a valid old or new metadata state.
 - CRC-32/ISO-HDLC known vector `123456789` produces `0xCBF43926`; commit-word changes are excluded while immutable-byte mutation is detected.
 - Erasing any metadata A/B copy cannot erase another record type.
 - Both invalid required configuration copies prevent readiness.

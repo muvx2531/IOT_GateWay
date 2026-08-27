@@ -34,6 +34,17 @@
 //Dependencies
 #include "RTE_Components.h"
 
+/* IOT Gateway Version 1 bounded HTTP profile. These values must be visible
+ * before http_server.h evaluates its defaults. */
+#define HTTP_SERVER_MAX_CONNECTIONS 4
+#define HTTP_SERVER_BACKLOG 4
+#define HTTP_SERVER_MAX_REQUESTS 16
+#define HTTP_SERVER_BUFFER_SIZE 1024
+#define HTTP_SERVER_URI_MAX_LEN 127
+#define HTTP_SERVER_QUERY_STRING_MAX_LEN 127
+#define HTTP_SERVER_PERSISTENT_CONN_SUPPORT DISABLED
+#define HTTP_SERVER_COOKIE_SUPPORT ENABLED
+
 //*** <<< Use Configuration Wizard in Context Menu >>> ***
 
 // <o>Number of network adapters

@@ -226,7 +226,7 @@ STM32 hardware RNG and its interrupt/polling/resource configuration are required
 
 ### Open Decisions
 
-- Generated CycloneTCP 2.5.2 task/object/buffer/stack/heap/configuration inventory.
+- Generated CycloneTCP 2.5.2 task/object/buffer/stack/heap/configuration inventory. Partially back-annotated 2026-08-26 after a live-GDB-diagnosed stack overflow on the per-connection `"HTTP Connection"` task during OTA upload testing: `HTTP_SERVER_STACK_SIZE` is `2,048` words (was the vendor default `650`) and `configTOTAL_HEAP_SIZE` is `81,920` bytes (was `32,767`) - see `docs/phase2/01-freertos-runtime-design.md`'s resource-budget section and `docs/validation/2026-08-26-ota-upload-stack-fix.md` for the full account. Still open: the remaining CycloneTCP task/object/buffer inventory beyond these two values.
 - Measured PBKDF2 iteration count when available and measured fallback performance.
 - Final route/payload spelling and compiled Network task stack measurement.
 

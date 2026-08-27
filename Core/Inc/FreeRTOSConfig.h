@@ -64,8 +64,25 @@
 #define configTICK_RATE_HZ                       ((TickType_t)1000)
 #define configMAX_PRIORITIES                     ( 7 )
 #define configMINIMAL_STACK_SIZE                 ((uint16_t)128)
-#define configTOTAL_HEAP_SIZE                    ((size_t)32767)
+/* Was 32767 (32 KiB). defaultTask's own stack was raised from 512 to 2048
+   words (see main.c) after a live-GDB-confirmed stack overflow during OTA
+   uploads; since that stack is allocated out of this same heap, the increase
+   left less room for CycloneTCP's own dynamic allocations and a plain login
+   (no OTA involved) then silently stopped progressing - defaultTask stopped
+   running entirely (confirmed via GDB: the CPU was left executing only the
+   FreeRTOS idle task) rather than crashing, consistent with an unlogged
+   allocation failure (configUSE_MALLOC_FAILED_HOOK was not enabled, so
+   nothing reported it). Measured RAM headroom: .data+.bss is ~73 KiB out of
+   128 KiB SRAM, so raising this by 16 KiB still leaves ~40 KiB free. */
+/* Raised again: HTTP_SERVER_STACK_SIZE (http_server.h) went from 650 to
+   2048 words too, and that stack size applies to the listener task PLUS
+   each of up to APP_HTTP_CONNECTIONS=4 per-connection tasks (http_service.c)
+   - worst case ~5*8KiB=40KiB just for those stacks, on top of defaultTask's
+   8KiB and the idle task, all from this same heap. */
+#define configTOTAL_HEAP_SIZE                    ((size_t)81920)
 #define configMAX_TASK_NAME_LEN                  ( 16 )
+#define configCHECK_FOR_STACK_OVERFLOW            2
+#define configUSE_MALLOC_FAILED_HOOK              1
 #define configUSE_16_BIT_TICKS                   0
 #define configUSE_MUTEXES                        1
 #define configQUEUE_REGISTRY_SIZE                8

@@ -85,7 +85,7 @@ Phase 2 shall use the following eight documents:
    - Exact Master W25Q32 partition map and persistent records, plus contractual/deferred storage requirements for separate node projects, Master-local SHT31 logging, node-local history, and future USB CDC export boundary.
 
 8. `07-ota-bootloader-recovery.md`
-   - Complete Master manifests, dual slots, installed descriptor, trial boot, OTA metadata, installation/recovery, and serial recovery; Master-side manifest/transport contract for the separate slave project.
+   - Complete Master manifests, dual slots, OTA metadata, vector-only APP start, installation/recovery, and serial recovery; Master-side manifest/transport contract for the separate slave project.
 
 After documents `01` through `07` have been fully reviewed and approved, Phase 2 shall produce the following supporting artifact:
 

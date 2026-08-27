@@ -238,7 +238,7 @@ The 2,816-byte Network full snapshot is already inside the 13,568-byte Network w
 | 6 | `0x08040000..0x0805FFFF` | 128 KiB | Application |
 | 7 | `0x08060000..0x0807FFFF` | 128 KiB | Application |
 
-The fitted device reports 512 KiB internal Flash. The approved split is exactly sector-aligned and implementable: bootloader sectors 0..3 total 64 KiB; application sectors 4..7 total 448 KiB. Application linker origin and vector table are `0x08010000`; maximum end is `0x0807FFFF`. Startup must relocate VTOR before enabling application interrupts. Shared boot/application format headers define manifest, descriptor, boot request, result, trial, and CRC codecs. Normal mutable configuration is not stored in internal Flash. Compiled bootloader size and linker-map boundary proof remain mandatory.
+The fitted device reports 512 KiB internal Flash. The approved split is exactly sector-aligned and implementable: bootloader sectors 0..3 total 64 KiB; application sectors 4..7 total 448 KiB. Application linker origin and vector table are `0x08010000`; maximum end is `0x0807FFFF`. Startup must relocate VTOR before enabling application interrupts. Shared boot/application format headers define active manifest, boot request, result, and CRC codecs. Installed descriptors and trial records are not part of the Version 1 run decision. Normal mutable configuration is not stored in internal Flash. Compiled bootloader size and linker-map boundary proof remain mandatory.
 
 ## 13. Master W25Q32 hardware and partition baseline
 
